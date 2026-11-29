@@ -229,7 +229,7 @@
   "pattern.repeat_off": "The plan runs once: weeks 1 to {n}, until {date}. After that, days have no entry.",
   "pattern.repeat_off_nodate": "The plan runs once: weeks 1 to {n} from the start week. After that, days have no entry.",
   "pattern.drag_tip": "Press and hold a day, then drag to copy its shift to more days.",
-  "pattern.brush_swipe": "You can also swipe across several days to set them all to {shift}.",
+  "pattern.brush_swipe": "You can also swipe sideways across several days to set them all to {shift}. Up or down: press and hold briefly first, then drag.",
   "legend.exception": "Exception",
   "legend.holiday": "Holiday",
   "holidays.title": "Public holidays",

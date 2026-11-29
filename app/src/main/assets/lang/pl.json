@@ -243,7 +243,7 @@
   "pattern.repeat_off": "Plan obowiązuje raz: tygodnie od 1 do {n}, czyli do {date}. Potem dni nie mają wpisu.",
   "pattern.repeat_off_nodate": "Plan obowiązuje raz: tygodnie od 1 do {n} od tygodnia startowego. Potem dni nie mają wpisu.",
   "pattern.drag_tip": "Przytrzymaj dzień i przeciągnij, aby skopiować jego zmianę na kolejne dni.",
-  "pattern.brush_swipe": "Możesz też przesunąć palcem po kilku dniach – wszystkie dostaną „{shift}”.",
+  "pattern.brush_swipe": "Możesz też przesunąć palcem w bok po kilku dniach – wszystkie dostaną „{shift}”. W górę lub w dół: najpierw krótko przytrzymaj, potem przeciągnij.",
   "legend.exception": "Wyjątek",
   "legend.holiday": "Święto",
   "holidays.title": "Święta",

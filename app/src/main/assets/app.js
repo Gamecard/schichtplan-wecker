@@ -945,9 +945,11 @@ window.onerror=function(msg,src,line,col,err){
     $('patRepeatHint').textContent=txt;
   }
   /* Ziehen im Rhythmus-Raster (zusätzlich zum Antippen, das unverändert bleibt):
-     - Tag gedrückt halten (PAT_HOLD_MS), dann über weitere Tage ziehen → sie bekommen die Schicht des ersten Tags
-     - Schicht in der Legende gewählt → einfach über die Tage wischen, sie bekommen die gewählte Schicht
-     Wer vor Ablauf der Haltezeit wischt (ohne Legende), scrollt die Seite wie bisher.
+     - Tag gedrückt halten (PAT_HOLD_MS), dann über weitere Tage ziehen (jede Richtung) → sie bekommen die Schicht
+       des ersten Tags bzw. die in der Legende gewählte Schicht
+     - Schicht in der Legende gewählt → waagerecht über die Tage wischen setzt sie sofort (ohne Halten)
+     Sonst scrollt die Seite: ohne Legende jedes Wischen vor Ablauf der Haltezeit, mit Legende senkrechtes Wischen –
+     so überschreibt Scrollen mit vergessener Auswahl keine Tage.
      o = {cell: Selektor, idx(el), get(i), set(i,t), brush() → Schicht|null, done()} */
   var PAT_HOLD_MS=350, PAT_MOVE_TOL=8;
   function patCellPaint(el,tp,i){
@@ -962,43 +964,71 @@ window.onerror=function(msg,src,line,col,err){
       return el&&box.contains(el)?el:null;
     }
     function paint(el){
-      var i=o.idx(el); if(st.seen[i]) return; st.seen[i]=1;
+      var i=o.idx(el); if(st.seen[i]) return; st.seen[i]=1; st.n++;
       if(o.get(i)!==st.val){ o.set(i,st.val); st.changed=true; }
       patCellPaint(el,st.val,i);
     }
     function begin(){
       st.active=true; box.classList.add('pat-drag');
       try{ if(navigator.vibrate) navigator.vibrate(12); }catch(e){}
-      paint(st.el);
     }
-    function finish(){
+    // Der erste Tag wird erst mitgesetzt, wenn ein zweiter erreicht ist – halten ohne Ziehen bleibt ein Antippen
+    function paintTo(c){
+      if(!st.n){ if(c===st.el) return; paint(st.el); }
+      paint(c);
+    }
+    /* Erste Bewegung über die Toleranz hinaus entscheidet, solange noch nicht gezogen wird:
+       mit Legende und waagerecht → malen (st.horiz), sonst → Seite scrollt (st verworfen).
+       Aufruf aus pointermove UND touchmove, damit die Reihenfolge der beiden Ereignisse egal ist. */
+    function decide(x,y){
+      if(!st||st.active||st.horiz) return;
+      var dx=Math.abs(x-st.x), dy=Math.abs(y-st.y);
+      if(dx<=PAT_MOVE_TOL&&dy<=PAT_MOVE_TOL) return;
+      clearTimeout(st.timer);
+      if(st.brush&&dx>dy) st.horiz=true; else st=null;
+    }
+    function finish(e){
       if(!st) return;
+      if(e&&e.pointerId!==st.id) return;   // anderer Finger: das laufende Ziehen bleibt
       clearTimeout(st.timer); var s=st; st=null; box.classList.remove('pat-drag');
-      if(s.active){ noClickUntil=Date.now()+600; if(s.changed) o.done(); }
+      if(s.active){
+        // Klick nur schlucken, wenn wirklich über weitere Tage gezogen wurde –
+        // gehalten und ohne Ziehen losgelassen bleibt ein normales Antippen
+        if(s.n>1) noClickUntil=Date.now()+600;
+        if(s.changed) o.done();
+      }
     }
     box.addEventListener('pointerdown',function(e){
       if(e.pointerType==='mouse'&&e.button!==0) return;
+      if(e.isPrimary===false) return;   // zweiter Finger stört ein laufendes Ziehen nicht
       var el=e.target.closest?e.target.closest(o.cell):null; if(!el||!box.contains(el)) return;
+      finish();          // Rest eines nicht beendeten Ziehens abschließen
+      noClickUntil=0;    // nach dem Ziehen per Finger kommt kein Klick – der nächste Tipp darf nicht geschluckt werden
       var b=o.brush(), i=o.idx(el);
-      st={el:el,x:e.clientX,y:e.clientY,id:e.pointerId,active:false,changed:false,seen:{},
+      st={el:el,x:e.clientX,y:e.clientY,id:e.pointerId,active:false,changed:false,seen:{},n:0,
           brush:b!=null,val:b!=null?b:o.get(i)};
-      if(!st.brush) st.timer=setTimeout(function(){ if(st&&!st.active) begin(); },PAT_HOLD_MS);
+      st.timer=setTimeout(function(){ if(st&&!st.active) begin(); },PAT_HOLD_MS);
     });
     box.addEventListener('pointermove',function(e){
       if(!st||e.pointerId!==st.id) return;
+      if(e.pointerType==='mouse'&&!(e.buttons&1)){ finish(e); return; }   // Maustaste außerhalb des Fensters losgelassen
       if(!st.active){
-        if(Math.abs(e.clientX-st.x)<=PAT_MOVE_TOL&&Math.abs(e.clientY-st.y)<=PAT_MOVE_TOL) return;
-        if(!st.brush){ clearTimeout(st.timer); st=null; return; }   // vor der Haltezeit gewischt → Seite scrollt
+        decide(e.clientX,e.clientY);
+        if(!st||!st.horiz) return;   // noch unentschieden oder Seite scrollt
         var c0=cellAt(e.clientX,e.clientY);
-        if(c0&&c0!==st.el){ begin(); paint(c0); }
+        if(c0&&c0!==st.el){ begin(); paintTo(c0); }
         return;
       }
-      var c=cellAt(e.clientX,e.clientY); if(c) paint(c);
+      var c=cellAt(e.clientX,e.clientY); if(c) paintTo(c);
     });
-    box.addEventListener('pointerup',finish);
-    box.addEventListener('pointercancel',finish);
-    // Während des Ziehens (bzw. mit gewählter Legende) darf die Seite nicht mitscrollen
-    box.addEventListener('touchmove',function(e){ if(st&&(st.active||st.brush)&&e.cancelable) e.preventDefault(); },{passive:false});
+    // Am Fenster lauschen: Loslassen außerhalb des Rasters (Maus) muss das Ziehen auch beenden
+    window.addEventListener('pointerup',finish);
+    window.addEventListener('pointercancel',finish);
+    // Während des Ziehens (bzw. beim waagerechten Wischen mit Legende) darf die Seite nicht mitscrollen
+    box.addEventListener('touchmove',function(e){
+      if(e.touches&&e.touches.length===1) decide(e.touches[0].clientX,e.touches[0].clientY);
+      if(st&&(st.active||st.horiz)&&e.cancelable) e.preventDefault();
+    },{passive:false});
     box.addEventListener('contextmenu',function(e){ if(st) e.preventDefault(); });
     // Nach dem Ziehen kein zusätzliches „Antippen“ auslösen
     box.addEventListener('click',function(e){
@@ -1536,6 +1566,7 @@ window.onerror=function(msg,src,line,col,err){
       b.classList.toggle('active',b.dataset.tab===name);
     });
     window.scrollTo(0,0);
+    if(name!=='schicht'&&patBrush!=null){ patBrush=null; renderPatHint(); }   // vergessene Legenden-Auswahl nicht mitnehmen
     if(name==='wecker') renderReliability();   // Energiesparmodus kann sich inzwischen geändert haben
   }
 
@@ -1695,7 +1726,9 @@ window.onerror=function(msg,src,line,col,err){
   /* ── PROFIL (Sicherung als Datei) ────────
      Enthält Plan + Einstellungen + von Hand gestellte Wecker. Automatische Wecker
      werden nicht gespeichert, sondern beim Laden per resyncAlarms() neu berechnet. */
-  var PROFILE_FORMAT=1;
+  /* Format 2 (seit 1.19): Rhythmus bis 10 Wochen und „Rhythmus wiederholen“. Versionen bis 1.17 würden so eine
+     Datei stillschweigend falsch lesen (6 Wochen, endlos wiederholt) – Format 2 lehnen sie als „zu neu“ ab. */
+  var PROFILE_FORMAT=2;
   function buildProfile(){
     var keys=['startDate','weeksCount','country','bundesland','pattern','exceptions','alarmTimes','alarmEnabled',
               'freeAlarm','autoSchedule','skipHolidaysShift','suppressed','overrides','preAlarmMin','startMode','design','patternRepeat'];
@@ -2108,7 +2141,7 @@ window.onerror=function(msg,src,line,col,err){
     S.startDate=nd;
     var d=parseYmd(S.startDate);
     if(!isNaN(d)) viewDate=new Date(d.getFullYear(),d.getMonth(),1,12,0,0);
-    renderStartPicker(); renderCal(); save(); scheduleResync();
+    renderStartPicker(); renderPatRepeat(); renderCal(); save(); scheduleResync();
   }
   ['sdDay','sdMon','sdYear'].forEach(function(id){
     $(id).addEventListener('change',function(){

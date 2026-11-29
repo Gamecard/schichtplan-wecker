@@ -183,7 +183,7 @@ function expectYear(country, region, year, list) {
   w = open({ [LS]: JSON.stringify(base({ country: 'CH', bundesland: 'GE' })) }, br2); await sleep(50);
   w.document.getElementById('exportProfileBtn').click();
   const prof = JSON.parse(br2.exported.json);
-  ok(prof.data.country === 'CH' && prof.data.bundesland === 'GE' && prof.format === 1, 'Profil: country CH, bundesland GE (Format 1)');
+  ok(prof.data.country === 'CH' && prof.data.bundesland === 'GE' && prof.format === 2, 'Profil: country CH, bundesland GE (Format 2)');
   w.close();
   const n3 = {}; const br3 = makeBridge(n3);
   w = open({}, br3); await sleep(50);

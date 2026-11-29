@@ -149,6 +149,108 @@ function ptr(w, type, el, x, wiz = 0) {
   ok(state(w).weeksCount === 10 && w.document.getElementById('patRepeat').checked, 'Laden: 25 Wochen → 10, ungültiger Schalterwert → Standard an');
   w.close();
 
+  // ── Ziehen: Randfälle
+  w = open({ [LS]: JSON.stringify(Object.assign({}, base, { patternRepeat: false })) }, makeBridge({})); await sleep(50);
+  $ = id => w.document.getElementById(id);
+  cell = i => w.document.querySelector('#patGrid .pday[data-idx="' + i + '"]');
+  // Zeiger-Ereignis mit Kennung (jsdom kennt kein PointerEvent)
+  const pev = (type, el, x, o) => {
+    const e = new w.MouseEvent(type, { bubbles: true, cancelable: true, clientX: x * 50, clientY: 0, button: 0, buttons: o.buttons || 0 });
+    ['pointerId', 'pointerType', 'isPrimary'].forEach(k => { if (k in o) Object.defineProperty(e, k, { value: o[k] }); });
+    el.dispatchEvent(e);
+  };
+  // lange gehalten, nicht gezogen → bleibt ein Antippen
+  ptr(w, 'pointerdown', cell(5), 5); await sleep(450);
+  ptr(w, 'pointerup', cell(5), 5); cell(5).click();
+  ok(state(w).pattern[5] === 1, 'lange gehalten ohne Ziehen: Antippen wirkt weiter (leer → Frei)');
+  // nach dem Ziehen per Finger (kein Klick vom Browser) zählt der nächste schnelle Tipp
+  ptr(w, 'pointerdown', cell(5), 5); await sleep(450);
+  ptr(w, 'pointermove', cell(5), 4); ptr(w, 'pointerup', cell(5), 4);
+  ptr(w, 'pointerdown', cell(6), 6); ptr(w, 'pointerup', cell(6), 6); cell(6).click();
+  ok(state(w).pattern[4] === 1 && state(w).pattern[6] === 1, 'schneller Tipp direkt nach dem Ziehen geht nicht verloren');
+  // Maus: außerhalb des Rasters losgelassen → Ziehen endet, gespeichert, Überfahren malt nicht weiter
+  const mouse = { pointerId: 1, pointerType: 'mouse', isPrimary: true };
+  cell(8).click();   // Di der 2. Woche wird Frei – Quelle fürs Ziehen
+  pev('pointerdown', cell(8), 8, Object.assign({ buttons: 1 }, mouse)); await sleep(450);
+  pev('pointermove', cell(8), 9, Object.assign({ buttons: 1 }, mouse));
+  pev('pointerup', w.document.body, 30, mouse);
+  ok(!$('patGrid').classList.contains('pat-drag') && state(w).pattern[9] === 1, 'Maus außerhalb losgelassen: Ziehen beendet und gespeichert');
+  pev('pointermove', cell(8), 10, mouse); pev('pointermove', cell(8), 11, mouse);
+  ok(state(w).pattern[10] === 0 && cell(10).textContent !== cell(9).textContent, 'Überfahren ohne gedrückte Taste malt nicht weiter');
+  // Maustaste außerhalb des Fensters losgelassen (kein pointerup): nächste Bewegung ohne Taste beendet das Ziehen
+  pev('pointerdown', cell(9), 9, Object.assign({ buttons: 1 }, mouse)); await sleep(450);
+  pev('pointermove', cell(9), 10, Object.assign({ buttons: 1 }, mouse));
+  pev('pointermove', cell(9), 11, mouse);
+  ok(!$('patGrid').classList.contains('pat-drag') && state(w).pattern[10] === 1 && state(w).pattern[11] === 0, 'Bewegung ohne Taste beendet das Ziehen');
+  // zweiter Finger beendet oder übernimmt das Ziehen nicht
+  const f1 = { pointerId: 11, pointerType: 'touch', isPrimary: true }, f2 = { pointerId: 12, pointerType: 'touch', isPrimary: false };
+  pev('pointerdown', cell(10), 10, f1); await sleep(450);
+  pev('pointerdown', cell(0), 0, f2); pev('pointerup', cell(0), 0, f2);
+  ok($('patGrid').classList.contains('pat-drag'), 'zweiter Finger beendet das Ziehen nicht');
+  pev('pointermove', cell(10), 11, f1); pev('pointerup', cell(10), 11, f1);
+  ok(state(w).pattern[11] === 1 && state(w).pattern[0] === 0, 'erster Finger zieht weiter, zweiter ändert nichts');
+  // ── Enddatum folgt der Startwoche
+  const hintBefore = $('patRepeatHint').textContent;
+  $('kwYear').value = '2026'; $('kwYear').dispatchEvent(new w.Event('change', { bubbles: true }));
+  $('kwNum').value = '50'; $('kwNum').dispatchEvent(new w.Event('change', { bubbles: true }));
+  ok(state(w).startDate === '2026-12-07' && /20\.12\.2026/.test($('patRepeatHint').textContent) && hintBefore !== $('patRepeatHint').textContent,
+     'Startwoche geändert: Enddatum im Hinweis folgt: ' + $('patRepeatHint').textContent);
+  // ── Profil-Format 2 (Versionen bis 1.17 lehnen es ab, statt den Plan falsch zu lesen)
+  for (let i = 0; i < 5; i++) $('incWeeks').click();
+  w.Android.exported = null; $('exportProfileBtn').click();
+  const prof2 = w.Android.exported.json;
+  ok(state(w).weeksCount === 7 && JSON.parse(prof2).format === 2, 'Profil wird als Format 2 geschrieben');
+  for (let i = 0; i < 5; i++) $('decWeeks').click();
+  w.onProfileImported(prof2); $('cdlgOk').click(); await sleep(20);
+  ok(state(w).weeksCount === 7, 'Format 2 wird wieder eingelesen');
+  w.onProfileImported(JSON.stringify({ app: 'schichtwecker', format: 3, data: { weeksCount: 3 } }));
+  ok(state(w).weeksCount === 7, 'Format 3 wird als zu neu abgelehnt');
+  w.close();
+
+  // ── Legende gewählt: waagerecht malt, senkrecht scrollt, gehalten malt in jede Richtung
+  w = open({ [LS]: JSON.stringify(base) }, makeBridge({})); await sleep(50);
+  $ = id => w.document.getElementById(id);
+  cell = i => w.document.querySelector('#patGrid .pday[data-idx="' + i + '"]');
+  // Zeiger-Ereignis an Bildpunkten (x/50 = Tag; y > 0 trifft im Test keinen Tag)
+  const at = (type, el, px, py) => el.dispatchEvent(new w.MouseEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: py, button: 0 }));
+  const touchmove = el => { const e = new w.Event('touchmove', { bubbles: true, cancelable: true }); el.dispatchEvent(e); return e.defaultPrevented; };
+  w.document.querySelector('#patLegend [data-pick="2"]').click();
+  ok(/seitlich über mehrere Tage wischen/.test($('patHint').textContent) && /gedrückt halten/.test($('patHint').textContent), 'Hinweis nennt seitliches Wischen und Halten');
+  // senkrecht gewischt = Scrollen: nichts wird gesetzt, auch wenn der Finger danach über andere Tage läuft
+  at('pointerdown', cell(0), 0, 0);
+  at('pointermove', cell(0), 10, 60);
+  ok(!touchmove(cell(0)), 'Legende + senkrecht wischen: Seite darf scrollen');
+  at('pointermove', cell(0), 350, 0);
+  at('pointerup', cell(0), 350, 0);
+  ok(state(w).pattern.every(v => v === 0) && cell(7).textContent === 'Mo' && !$('patGrid').classList.contains('pat-drag'),
+     'Legende + senkrecht wischen setzt keine Tage');
+  // waagerecht gewischt: Seite scrollt nicht, Tage werden gesetzt
+  at('pointerdown', cell(1), 50, 0);
+  at('pointermove', cell(1), 65, 3);
+  ok(touchmove(cell(1)), 'Legende + waagerecht wischen: Seite scrollt nicht');
+  at('pointermove', cell(1), 100, 0); at('pointermove', cell(1), 150, 0);
+  at('pointerup', cell(1), 150, 0);
+  ok(JSON.stringify(state(w).pattern.slice(0, 7)) === '[0,2,2,2,0,0,0]', 'Legende + waagerecht wischen setzt Di–Do Früh: ' + JSON.stringify(state(w).pattern.slice(0, 7)));
+  // gedrückt halten, dann nach unten ziehen: setzt die gewählte Schicht in jede Richtung
+  at('pointerdown', cell(5), 250, 0); await sleep(450);
+  ok($('patGrid').classList.contains('pat-drag'), 'Legende + gedrückt halten startet das Ziehen');
+  at('pointermove', cell(5), 250, 300);
+  ok(touchmove(cell(5)), 'gehalten: Seite scrollt beim Ziehen nach unten nicht');
+  at('pointermove', cell(5), 600, 0);
+  at('pointerup', cell(5), 600, 0);
+  ok(state(w).pattern[5] === 2 && state(w).pattern[12] === 2, 'Legende + halten + nach unten ziehen setzt beide Samstage');
+  // gehalten, nicht gezogen: bleibt ein Antippen (setzt die Schicht, leert sie nicht gleich wieder)
+  at('pointerdown', cell(6), 300, 0); await sleep(450);
+  at('pointerup', cell(6), 300, 0); cell(6).click();
+  ok(state(w).pattern[6] === 2, 'Legende + lange gehalten ohne Ziehen: Tag bekommt die Schicht');
+  // Bereich verlassen hebt die Auswahl auf
+  w.document.querySelector('#bottomNav .navbtn[data-tab="plan"]').click();
+  w.document.querySelector('#bottomNav .navbtn[data-tab="schicht"]').click();
+  ok(!w.document.querySelector('#patLegend .pick.active') && !/seitlich/.test($('patHint').textContent), 'Bereich gewechselt: Legenden-Auswahl aufgehoben');
+  cell(13).click();
+  ok(state(w).pattern[13] === 1, '… Antippen wechselt wieder reihum (leer → Frei)');
+  w.close();
+
   // ── Einrichtung: bis 10 Wochen und Ziehen
   w = open({ [LS]: JSON.stringify(base) }, makeBridge({}), false); await sleep(50);
   $ = id => w.document.getElementById(id);

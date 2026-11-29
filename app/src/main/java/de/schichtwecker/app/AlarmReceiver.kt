@@ -77,9 +77,8 @@ class AlarmReceiver : BroadcastReceiver() {
         val requestCode = intent.getIntExtra(AlarmScheduler.EXTRA_REQUEST_CODE, 0)
         Log.d(TAG, "AlarmReceiver.onReceive() key=$key rc=$requestCode")
 
-        AlarmScheduler.onFired(context, key)
-        ShiftWidget.refresh(context)
-
+        // ZUERST klingeln – nichts davor darf den Start verhindern (ein Fehler in der Buchführung
+        // oder im Widget ließ den Wecker sonst stumm, z. B. vor dem ersten Entsperren nach einem Neustart).
         // Der Ton läuft im Foreground-Service: unabhängig davon, ob die Activity sichtbar ist,
         // ob Android den Activity-Start aus dem Hintergrund zulässt oder ob der Nutzer die
         // Ein/Aus-Taste drückt. setAlarmClock()-Wecker dürfen einen FGS aus dem Hintergrund starten.
@@ -89,8 +88,16 @@ class AlarmReceiver : BroadcastReceiver() {
             )
         } catch (e: Exception) {
             Log.e(TAG, "AlarmService konnte nicht gestartet werden – Fallback auf Activity", e)
-            fallback(context, message, requestCode)
+            try { fallback(context, message, requestCode) } catch (e2: Exception) {
+                Log.e(TAG, "Fallback fehlgeschlagen", e2)
+            }
         }
+
+        // Danach die Buchführung: Eintrag aus dem Store nehmen, Fenster auffüllen, Widget neu zeichnen
+        try { AlarmScheduler.onFired(context, key) } catch (e: Exception) {
+            Log.e(TAG, "Buchführung nach dem Auslösen fehlgeschlagen", e)
+        }
+        ShiftWidget.refresh(context)
     }
 
     /** Notlösung ohne Service: Vollbild-Benachrichtigung + direkter Activity-Start. */

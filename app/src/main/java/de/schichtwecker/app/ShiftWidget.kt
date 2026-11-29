@@ -7,6 +7,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.UserManager
 import android.util.Log
 import android.widget.RemoteViews
 import org.json.JSONObject
@@ -46,15 +47,27 @@ class ShiftWidget : AppWidgetProvider() {
             refresh(context)
         }
 
-        /** Alle Widgets neu zeichnen – nur wenn überhaupt eines auf dem Startbildschirm liegt. */
+        /**
+         * Alle Widgets neu zeichnen – nur wenn überhaupt eines auf dem Startbildschirm liegt.
+         *
+         * Darf NIE werfen: wird auch aus dem Wecker-Ablauf gerufen ([AlarmReceiver], [BootReceiver],
+         * [AlarmService]). Vor dem ersten Entsperren nach einem Neustart (Direct Boot) sind Widgets
+         * nicht verfügbar – `getAppWidgetIds` wirft dann eine IllegalStateException. Nach dem
+         * Entsperren zeichnet BOOT_COMPLETED das Widget neu.
+         */
         fun refresh(context: Context) {
-            val app = context.applicationContext
-            val mgr = AppWidgetManager.getInstance(app) ?: return
-            val ids = mgr.getAppWidgetIds(ComponentName(app, ShiftWidget::class.java))
-            if (ids.isEmpty()) return
-            val views = buildViews(app)
-            ids.forEach { mgr.updateAppWidget(it, views) }
-            scheduleMidnight(app)
+            try {
+                val app = context.applicationContext
+                if (!app.getSystemService(UserManager::class.java).isUserUnlocked) return
+                val mgr = AppWidgetManager.getInstance(app) ?: return
+                val ids = mgr.getAppWidgetIds(ComponentName(app, ShiftWidget::class.java))
+                if (ids.isEmpty()) return
+                val views = buildViews(app)
+                ids.forEach { mgr.updateAppWidget(it, views) }
+                scheduleMidnight(app)
+            } catch (e: Exception) {
+                Log.w(TAG, "Widget nicht aktualisiert", e)
+            }
         }
 
         private fun dayKey(offsetDays: Int): String {

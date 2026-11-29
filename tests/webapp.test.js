@@ -133,7 +133,7 @@ function openDay(w, ds) {
   click(w, 'exportProfileBtn');
   ok(br.exported && /^Schichtwecker-Profil-\d{4}-\d{2}-\d{2}\.json$/.test(br.exported.name), `Export-Dateiname ${br.exported && br.exported.name}`);
   const prof = JSON.parse(br.exported.json);
-  ok(prof.app === 'schichtwecker' && prof.format === 1, 'Profil-Kopf korrekt');
+  ok(prof.app === 'schichtwecker' && prof.format === 2, 'Profil-Kopf korrekt');
   ok(prof.data.exceptions.length === 1 && prof.data.autoSchedule[2] === true && prof.data.skipHolidaysShift === true, 'Profil enthält Ausnahme, Dauer-Modus, Feiertags-Option');
   ok(prof.data.manualAlarms.length === 1 && prof.data.manualAlarms[0].alarmKey === 'custom-2027-01-15', 'Profil enthält nur den manuellen Wecker');
   ok(!('activeAlarms' in prof.data), 'automatische Wecker nicht im Profil');

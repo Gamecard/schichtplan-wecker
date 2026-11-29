@@ -229,7 +229,7 @@
   "pattern.repeat_off": "Der Plan gilt einmal: Woche 1 bis {n}, also bis {date}. Danach haben die Tage keinen Eintrag mehr.",
   "pattern.repeat_off_nodate": "Der Plan gilt einmal: Woche 1 bis {n} ab der Startwoche. Danach haben die Tage keinen Eintrag mehr.",
   "pattern.drag_tip": "Einen Tag gedrückt halten und ziehen überträgt seine Schicht auf weitere Tage.",
-  "pattern.brush_swipe": "Du kannst auch über mehrere Tage wischen, dann bekommen alle {shift}.",
+  "pattern.brush_swipe": "Du kannst auch seitlich über mehrere Tage wischen, dann bekommen alle {shift}. Nach oben oder unten: erst kurz gedrückt halten, dann ziehen.",
   "legend.exception": "Ausnahme",
   "legend.holiday": "Feiertag",
   "holidays.title": "Feiertage",

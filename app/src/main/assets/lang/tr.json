@@ -229,7 +229,7 @@
   "pattern.repeat_off": "Plan bir kez geçerli: 1. haftadan {n}. haftaya, yani {date} tarihine kadar. Sonrasında günlerin kaydı olmaz.",
   "pattern.repeat_off_nodate": "Plan bir kez geçerli: başlangıç haftasından itibaren 1. haftadan {n}. haftaya kadar. Sonrasında günlerin kaydı olmaz.",
   "pattern.drag_tip": "Bir güne basılı tut ve sürükle: vardiyası diğer günlere de aktarılır.",
-  "pattern.brush_swipe": "Birden fazla günün üzerinden kaydırarak hepsini {shift} yapabilirsin.",
+  "pattern.brush_swipe": "Birden fazla günün üzerinden yana kaydırarak hepsini {shift} yapabilirsin. Yukarı veya aşağı: önce kısa süre basılı tut, sonra sürükle.",
   "legend.exception": "İstisna",
   "legend.holiday": "Resmî tatil",
   "holidays.title": "Resmî tatiller",

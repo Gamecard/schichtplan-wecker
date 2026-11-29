@@ -157,6 +157,8 @@
   "wecker.toast_no_weekdays": "{name}: nie wybrano dni tygodnia – dotknij poniżej",
   "wecker.toast_no_free_days": "W twoim cyklu nie ma dni bez wpisu w wybrane dni tygodnia",
   "wecker.toast_no_shift_days": "W twoim cyklu nie ma dni „{name}” – najpierw dodaj je w sekcji Grafik",
+  "wecker.state_plan_ended": "Wł. – jednorazowy plan skończył się {date}",
+  "wecker.toast_plan_ended": "Jednorazowy plan skończył się {date}, dlatego nie ma już budzików „{name}” – zmień tydzień początkowy lub włącz „Powtarzaj cykl” w sekcji Grafik",
   "wecker.toast_none_due": "{name}: automat włączony – na razie brak zaplanowanych budzików",
   "free.title": "Budzik w dni bez wpisu",
   "free.intro": "Dla dni bez wpisu w cyklu (np. wolne weekendy), tylko w wybrane dni tygodnia i nigdy w święta. Przełącznik działa jak wyżej: włączony = automatycznie na najbliższe 12 miesięcy.",

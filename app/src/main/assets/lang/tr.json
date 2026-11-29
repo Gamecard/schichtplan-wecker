@@ -147,6 +147,8 @@
   "wecker.toast_no_weekdays": "{name}: hiç gün seçilmedi – aşağıdan seç",
   "wecker.toast_no_free_days": "Düzeninde seçili günlere denk gelen boş gün yok",
   "wecker.toast_no_shift_days": "Düzeninde {name} günü yok – önce Vardiya planı bölümünde ekle",
+  "wecker.state_plan_ended": "Açık – tek seferlik plan {date} tarihinde bitti",
+  "wecker.toast_plan_ended": "Tek seferlik planın {date} tarihinde bitti, bu yüzden artık {name} alarmı yok – Vardiya planı bölümünde başlangıç haftasını değiştir veya “Düzeni tekrarla”yı aç",
   "wecker.toast_none_due": "{name}: otomatik açık – şu an bekleyen alarm yok",
   "free.title": "Boş günler için alarm",
   "free.intro": "Düzeninde kaydı olmayan günler için (ör. boş hafta sonları) – yalnızca seçili günlerde, resmî tatillerde asla. Anahtar yukarıdaki gibi çalışır: açık = önümüzdeki 12 ay boyunca otomatik.",

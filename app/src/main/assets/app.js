@@ -823,12 +823,28 @@ window.onerror=function(msg,src,line,col,err){
     }
     return false;
   }
+  /* Letzter Tag eines einmaligen Plans (ohne „Rhythmus wiederholen“), sonst null */
+  function planEndYmd(){
+    if(S.patternRepeat!==false) return null;
+    var sd=parseYmd(S.startDate); if(!S.startDate||isNaN(sd)) return null;
+    var end=mondayOf(sd); end.setDate(end.getDate()+S.weeksCount*7-1);
+    return toYmd(end);
+  }
+  /* Einmaliger Plan abgelaufen, die Schicht steht aber im Rhythmus → Enddatum (für eine ehrliche Meldung:
+     es fehlen nicht die Tage im Rhythmus, der Plan ist vorbei), sonst null */
+  function endedPlanDate(kind){
+    if(kind==='free'||(S.pattern||[]).indexOf(kind)===-1) return null;
+    var end=planEndYmd();
+    return end&&end<todayYmd()?end:null;
+  }
   function autoStatusText(kind){
     if(!isAutoOn(kind)) return t('wecker.state_off');
     var n=autoCount(kind);
     if(n) return t('wecker.state_count',{n:n});
     if(kind==='free'&&!S.freeAlarm.days.length) return t('wecker.state_no_weekdays');
     if(hasKindDays(kind)) return t('wecker.state_none_due');
+    var ended=endedPlanDate(kind);
+    if(ended) return t('wecker.state_plan_ended',{date:fmtDate(ended)});
     return kind==='free'?t('wecker.state_no_free_days'):t('wecker.state_no_shift_days',{shift:shiftLabel(kind)});
   }
   function renderWeckerStatus(){
@@ -859,7 +875,11 @@ window.onerror=function(msg,src,line,col,err){
     var err=_lastAutoResync&&_lastAutoResync.errors||0, errTxt=err?' ('+t('resync.failed',{n:err})+')':'';
     if(n) toast(t('wecker.toast_count',{name:name,n:n})+errTxt,err>0);
     else if(kind==='free'&&!S.freeAlarm.days.length) toast(t('wecker.toast_no_weekdays',{name:name}));
-    else if(!hasKindDays(kind)) toast(kind==='free'?t('wecker.toast_no_free_days'):t('wecker.toast_no_shift_days',{name:name}));
+    else if(!hasKindDays(kind)){
+      var ended=endedPlanDate(kind);
+      toast(ended?t('wecker.toast_plan_ended',{date:fmtDate(ended),name:name})
+                 :kind==='free'?t('wecker.toast_no_free_days'):t('wecker.toast_no_shift_days',{name:name}));
+    }
     else toast(t('wecker.toast_none_due',{name:name})+errTxt,err>0);
   }
   var KIND_COLORS={1:'var(--accent)',2:'var(--frueh)',3:'var(--spaet)',4:'var(--nacht)'};
@@ -936,11 +956,8 @@ window.onerror=function(msg,src,line,col,err){
     var txt;
     if(on) txt=t('pattern.repeat_on',{n:S.weeksCount});
     else{
-      var sd=parseYmd(S.startDate);
-      if(S.startDate&&!isNaN(sd)){
-        var end=mondayOf(sd); end.setDate(end.getDate()+S.weeksCount*7-1);
-        txt=t('pattern.repeat_off',{n:S.weeksCount,date:fmtDate(toYmd(end))});
-      } else txt=t('pattern.repeat_off_nodate',{n:S.weeksCount});
+      var end=planEndYmd();
+      txt=end?t('pattern.repeat_off',{n:S.weeksCount,date:fmtDate(end)}):t('pattern.repeat_off_nodate',{n:S.weeksCount});
     }
     $('patRepeatHint').textContent=txt;
   }
@@ -951,7 +968,7 @@ window.onerror=function(msg,src,line,col,err){
      Sonst scrollt die Seite: ohne Legende jedes Wischen vor Ablauf der Haltezeit, mit Legende senkrechtes Wischen –
      so überschreibt Scrollen mit vergessener Auswahl keine Tage.
      o = {cell: Selektor, idx(el), get(i), set(i,t), brush() → Schicht|null, done()} */
-  var PAT_HOLD_MS=350, PAT_MOVE_TOL=8;
+  var PAT_HOLD_MS=350, PAT_MOVE_TOL=8, PAT_STEP=10;
   function patCellPaint(el,tp,i){
     el.className='pday '+(SCLS[tp]||'');
     el.textContent=tp===0?dayShort(i%7):shiftLabel(tp);
@@ -977,6 +994,13 @@ window.onerror=function(msg,src,line,col,err){
       if(!st.n){ if(c===st.el) return; paint(st.el); }
       paint(c);
     }
+    /* Alle Tage auf dem Weg vom letzten zum aktuellen Punkt setzen (Abtastung alle PAT_STEP px): bei schnellem
+       Wischen liegen zwischen zwei Ereignissen sonst ganze Tage (Zellen ~38 px breit), die ausgelassen würden */
+    function paintPath(x,y){
+      var dx=x-st.px, dy=y-st.py, n=Math.max(1,Math.ceil(Math.max(Math.abs(dx),Math.abs(dy))/PAT_STEP));
+      for(var k=1;k<=n;k++){ var c=cellAt(st.px+dx*k/n,st.py+dy*k/n); if(c) paintTo(c); }
+      st.px=x; st.py=y;
+    }
     /* Erste Bewegung über die Toleranz hinaus entscheidet, solange noch nicht gezogen wird:
        mit Legende und waagerecht → malen (st.horiz), sonst → Seite scrollt (st verworfen).
        Aufruf aus pointermove UND touchmove, damit die Reihenfolge der beiden Ereignisse egal ist. */
@@ -990,6 +1014,11 @@ window.onerror=function(msg,src,line,col,err){
     function finish(e){
       if(!st) return;
       if(e&&e.pointerId!==st.id) return;   // anderer Finger: das laufende Ziehen bleibt
+      // Das letzte Stück bis zum Loslassen gehört dazu (bei schnellem Wischen kommt dort kein pointermove mehr)
+      if(e&&e.type==='pointerup'&&(st.active||st.horiz)){
+        if(!st.active){ var cu=cellAt(e.clientX,e.clientY); if(cu&&cu!==st.el) begin(); }
+        if(st.active) paintPath(e.clientX,e.clientY);
+      }
       clearTimeout(st.timer); var s=st; st=null; box.classList.remove('pat-drag');
       if(s.active){
         // Klick nur schlucken, wenn wirklich über weitere Tage gezogen wurde –
@@ -1005,7 +1034,7 @@ window.onerror=function(msg,src,line,col,err){
       finish();          // Rest eines nicht beendeten Ziehens abschließen
       noClickUntil=0;    // nach dem Ziehen per Finger kommt kein Klick – der nächste Tipp darf nicht geschluckt werden
       var b=o.brush(), i=o.idx(el);
-      st={el:el,x:e.clientX,y:e.clientY,id:e.pointerId,active:false,changed:false,seen:{},n:0,
+      st={el:el,x:e.clientX,y:e.clientY,px:e.clientX,py:e.clientY,id:e.pointerId,active:false,changed:false,seen:{},n:0,
           brush:b!=null,val:b!=null?b:o.get(i)};
       st.timer=setTimeout(function(){ if(st&&!st.active) begin(); },PAT_HOLD_MS);
     });
@@ -1016,10 +1045,10 @@ window.onerror=function(msg,src,line,col,err){
         decide(e.clientX,e.clientY);
         if(!st||!st.horiz) return;   // noch unentschieden oder Seite scrollt
         var c0=cellAt(e.clientX,e.clientY);
-        if(c0&&c0!==st.el){ begin(); paintTo(c0); }
+        if(c0&&c0!==st.el){ begin(); paintPath(e.clientX,e.clientY); }
         return;
       }
-      var c=cellAt(e.clientX,e.clientY); if(c) paintTo(c);
+      paintPath(e.clientX,e.clientY);
     });
     // Am Fenster lauschen: Loslassen außerhalb des Rasters (Maus) muss das Ziehen auch beenden
     window.addEventListener('pointerup',finish);

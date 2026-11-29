@@ -43,17 +43,23 @@ function open(storage, bridge, wizardDone = true) {
       for (const k in storage) w.localStorage.setItem(k, storage[k]);
       if (wizardDone) w.localStorage.setItem('schichtplan-wizard-done', '1');
       w.Android = bridge; w.scrollTo = () => {};
-      // jsdom hat kein Layout: x = Index des Tages × 50 px (wie echte Zellen ~50 px breit),
-      // y = 0 → Schichtplan (data-idx), y = 1 → Einrichtung (data-wi)
-      w.document.elementFromPoint = (x, y) => w.document.querySelector('.pday[data-' + (y ? 'wi' : 'idx') + '="' + Math.round(x / 50) + '"]');
+      // jsdom hat kein Layout: Raster mit 50 px je Tag – x = Wochentag × 50, y = Woche × 50;
+      // y ab 1000 → Einrichtung (data-wi), sonst Schichtplan (data-idx)
+      w.document.elementFromPoint = (x, y) => {
+        const col = Math.round(x / 50), row = Math.round((y % 1000) / 50);
+        if (col < 0 || col > 6 || row < 0) return null;
+        return w.document.querySelector('.pday[data-' + (y >= 1000 ? 'wi' : 'idx') + '="' + (row * 7 + col) + '"]');
+      };
     }
   });
   return dom.window;
 }
 const state = w => JSON.parse(w.localStorage.getItem(LS));
-// Zeiger-Ereignis an einer Zelle (x = Index)
-function ptr(w, type, el, x, wiz = 0) {
-  el.dispatchEvent(new w.MouseEvent(type, { bubbles: true, cancelable: true, clientX: x * 50, clientY: wiz, button: 0 }));
+// Bildpunkt eines Tages (i = Index im Rhythmus)
+const px = i => (i % 7) * 50, py = (i, wiz = 0) => Math.floor(i / 7) * 50 + (wiz ? 1000 : 0);
+// Zeiger-Ereignis an einem Tag (i = Index)
+function ptr(w, type, el, i, wiz = 0) {
+  el.dispatchEvent(new w.MouseEvent(type, { bubbles: true, cancelable: true, clientX: px(i), clientY: py(i, wiz), button: 0 }));
 }
 
 (async () => {
@@ -144,6 +150,20 @@ function ptr(w, type, el, x, wiz = 0) {
      'einmalig: nur Früh-Wecker innerhalb der 2 Wochen (' + onceKeys.length + ')');
   w.close();
 
+  // ── Einmaliger Plan abgelaufen: Schalter „automatisch wecken“ nennt den wahren Grund
+  w = open({ [LS]: JSON.stringify(Object.assign({}, base, { startDate: '2026-10-05', patternRepeat: false,
+    pattern: [2, 2, 2, 2, 2, 1, 1, 2, 2, 2, 2, 2, 1, 1] })) }, makeBridge({})); await sleep(50);
+  $ = id => w.document.getElementById(id);
+  $('ae2').click(); await sleep(20);
+  ok(/endete am 18\.10\.2026/.test($('toast').textContent) && /Rhythmus wiederholen/.test($('toast').textContent) && $('ae2').checked,
+     'abgelaufener Plan: Meldung nennt das Ende statt fehlender Tage: ' + $('toast').textContent);
+  ok(/einmaliger Plan seit 18\.10\.2026 zu Ende/.test($('aeState2').textContent), 'abgelaufener Plan: Stand in der Zeile: ' + $('aeState2').textContent);
+  $('ae4').click(); await sleep(20);
+  ok($('toast').textContent === 'Im Rhythmus gibt es keine Nacht-Tage – erst unter Schichtplan eintragen', 'Schicht, die im Rhythmus fehlt: bisherige Meldung bleibt');
+  $('patRepeat').click(); await sleep(1200);   // Abgleich läuft gebündelt nach 800 ms
+  ok(/Wecker gestellt/.test($('aeState2').textContent), 'Wiederholen eingeschaltet: Früh-Wecker kommen von selbst: ' + $('aeState2').textContent);
+  w.close();
+
   // ── Wertebereich beim Laden: mehr als 10 Wochen werden auf 10 begrenzt
   w = open({ [LS]: JSON.stringify(Object.assign({}, base, { weeksCount: 25, patternRepeat: 'nein' })) }, makeBridge({})); await sleep(50);
   ok(state(w).weeksCount === 10 && w.document.getElementById('patRepeat').checked, 'Laden: 25 Wochen → 10, ungültiger Schalterwert → Standard an');
@@ -154,8 +174,8 @@ function ptr(w, type, el, x, wiz = 0) {
   $ = id => w.document.getElementById(id);
   cell = i => w.document.querySelector('#patGrid .pday[data-idx="' + i + '"]');
   // Zeiger-Ereignis mit Kennung (jsdom kennt kein PointerEvent)
-  const pev = (type, el, x, o) => {
-    const e = new w.MouseEvent(type, { bubbles: true, cancelable: true, clientX: x * 50, clientY: 0, button: 0, buttons: o.buttons || 0 });
+  const pev = (type, el, i, o) => {
+    const e = new w.MouseEvent(type, { bubbles: true, cancelable: true, clientX: px(i), clientY: py(i), button: 0, buttons: o.buttons || 0 });
     ['pointerId', 'pointerType', 'isPrimary'].forEach(k => { if (k in o) Object.defineProperty(e, k, { value: o[k] }); });
     el.dispatchEvent(e);
   };
@@ -189,6 +209,11 @@ function ptr(w, type, el, x, wiz = 0) {
   ok($('patGrid').classList.contains('pat-drag'), 'zweiter Finger beendet das Ziehen nicht');
   pev('pointermove', cell(10), 11, f1); pev('pointerup', cell(10), 11, f1);
   ok(state(w).pattern[11] === 1 && state(w).pattern[0] === 0, 'erster Finger zieht weiter, zweiter ändert nichts');
+  // gehalten und sehr schnell gezogen (ein einziges Ereignis Mo→Sa der 1. Woche): kein Tag wird ausgelassen
+  const before = state(w).pattern[0];
+  ptr(w, 'pointerdown', cell(0), 0); await sleep(450);
+  ptr(w, 'pointermove', cell(0), 5); ptr(w, 'pointerup', cell(0), 5);
+  ok(state(w).pattern.slice(0, 6).every(v => v === before), 'halten + sehr schnell Mo→Sa gezogen: alle Tage übernommen: ' + JSON.stringify(state(w).pattern.slice(0, 7)));
   // ── Enddatum folgt der Startwoche
   const hintBefore = $('patRepeatHint').textContent;
   $('kwYear').value = '2026'; $('kwYear').dispatchEvent(new w.Event('change', { bubbles: true }));
@@ -211,17 +236,17 @@ function ptr(w, type, el, x, wiz = 0) {
   w = open({ [LS]: JSON.stringify(base) }, makeBridge({})); await sleep(50);
   $ = id => w.document.getElementById(id);
   cell = i => w.document.querySelector('#patGrid .pday[data-idx="' + i + '"]');
-  // Zeiger-Ereignis an Bildpunkten (x/50 = Tag; y > 0 trifft im Test keinen Tag)
-  const at = (type, el, px, py) => el.dispatchEvent(new w.MouseEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: py, button: 0 }));
+  // Zeiger-Ereignis an Bildpunkten (x/50 = Wochentag, y/50 = Woche)
+  const at = (type, el, x, y) => el.dispatchEvent(new w.MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }));
   const touchmove = el => { const e = new w.Event('touchmove', { bubbles: true, cancelable: true }); el.dispatchEvent(e); return e.defaultPrevented; };
   w.document.querySelector('#patLegend [data-pick="2"]').click();
   ok(/seitlich über mehrere Tage wischen/.test($('patHint').textContent) && /gedrückt halten/.test($('patHint').textContent), 'Hinweis nennt seitliches Wischen und Halten');
   // senkrecht gewischt = Scrollen: nichts wird gesetzt, auch wenn der Finger danach über andere Tage läuft
   at('pointerdown', cell(0), 0, 0);
-  at('pointermove', cell(0), 10, 60);
+  at('pointermove', cell(0), 5, 30);
   ok(!touchmove(cell(0)), 'Legende + senkrecht wischen: Seite darf scrollen');
-  at('pointermove', cell(0), 350, 0);
-  at('pointerup', cell(0), 350, 0);
+  at('pointermove', cell(0), 0, 50);
+  at('pointerup', cell(0), 0, 50);
   ok(state(w).pattern.every(v => v === 0) && cell(7).textContent === 'Mo' && !$('patGrid').classList.contains('pat-drag'),
      'Legende + senkrecht wischen setzt keine Tage');
   // waagerecht gewischt: Seite scrollt nicht, Tage werden gesetzt
@@ -234,21 +259,28 @@ function ptr(w, type, el, x, wiz = 0) {
   // gedrückt halten, dann nach unten ziehen: setzt die gewählte Schicht in jede Richtung
   at('pointerdown', cell(5), 250, 0); await sleep(450);
   ok($('patGrid').classList.contains('pat-drag'), 'Legende + gedrückt halten startet das Ziehen');
-  at('pointermove', cell(5), 250, 300);
+  at('pointermove', cell(5), 250, 20);
   ok(touchmove(cell(5)), 'gehalten: Seite scrollt beim Ziehen nach unten nicht');
-  at('pointermove', cell(5), 600, 0);
-  at('pointerup', cell(5), 600, 0);
+  at('pointermove', cell(5), 250, 50);
+  at('pointerup', cell(5), 250, 50);
   ok(state(w).pattern[5] === 2 && state(w).pattern[12] === 2, 'Legende + halten + nach unten ziehen setzt beide Samstage');
   // gehalten, nicht gezogen: bleibt ein Antippen (setzt die Schicht, leert sie nicht gleich wieder)
   at('pointerdown', cell(6), 300, 0); await sleep(450);
   at('pointerup', cell(6), 300, 0); cell(6).click();
   ok(state(w).pattern[6] === 2, 'Legende + lange gehalten ohne Ziehen: Tag bekommt die Schicht');
+  // schnelles Wischen: ein einziges Ereignis von Mo bis Fr der 2. Woche – kein Tag dazwischen wird ausgelassen
+  ptr(w, 'pointerdown', cell(7), 7); ptr(w, 'pointermove', cell(7), 11); ptr(w, 'pointerup', cell(7), 11);
+  ok(JSON.stringify(state(w).pattern.slice(7, 14)) === '[2,2,2,2,2,2,0]', 'Legende + sehr schnell Mo→Fr gewischt: alle Tage gesetzt: ' + JSON.stringify(state(w).pattern.slice(7, 14)));
+  // Loslassen zählt mit: nach dem Ansetzen (waagerecht) kommt kein weiteres Ereignis bis zum Loslassen am Sonntag
+  w.document.querySelector('#patLegend [data-pick="3"]').click();
+  ptr(w, 'pointerdown', cell(7), 7); at('pointermove', cell(7), 15, 52); ptr(w, 'pointerup', cell(7), 13);
+  ok(JSON.stringify(state(w).pattern.slice(7, 14)) === '[3,3,3,3,3,3,3]', 'Legende + schnell gewischt: auch der Tag beim Loslassen wird gesetzt: ' + JSON.stringify(state(w).pattern.slice(7, 14)));
   // Bereich verlassen hebt die Auswahl auf
   w.document.querySelector('#bottomNav .navbtn[data-tab="plan"]').click();
   w.document.querySelector('#bottomNav .navbtn[data-tab="schicht"]').click();
   ok(!w.document.querySelector('#patLegend .pick.active') && !/seitlich/.test($('patHint').textContent), 'Bereich gewechselt: Legenden-Auswahl aufgehoben');
-  cell(13).click();
-  ok(state(w).pattern[13] === 1, '… Antippen wechselt wieder reihum (leer → Frei)');
+  ptr(w, 'pointerdown', cell(4), 4); ptr(w, 'pointerup', cell(4), 4); cell(4).click();
+  ok(state(w).pattern[4] === 1, '… Antippen wechselt wieder reihum (leer → Frei)');
   w.close();
 
   // ── Einrichtung: bis 10 Wochen und Ziehen

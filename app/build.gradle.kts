@@ -32,8 +32,8 @@ android {
         applicationId = "de.schichtwecker.app"
         minSdk = 36
         targetSdk = 36
-        versionCode = 104
-        versionName = "1.19"
+        versionCode = 105
+        versionName = "1.20"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -147,6 +147,8 @@
   "wecker.toast_no_weekdays": "{name}: no weekdays selected – tap below",
   "wecker.toast_no_free_days": "Your pattern has no unassigned days on the selected weekdays",
   "wecker.toast_no_shift_days": "Your pattern has no {name} days – add them under Shift plan first",
+  "wecker.state_plan_ended": "On – one-time plan ended on {date}",
+  "wecker.toast_plan_ended": "Your one-time plan ended on {date}, so there are no more {name} alarms – change the start week or turn on “Repeat pattern” under Shift plan",
   "wecker.toast_none_due": "{name}: automatic on – no alarm due right now",
   "free.title": "Alarm for unassigned days",
   "free.intro": "For days without an entry in your pattern (e. g. free weekends), only on the selected weekdays and never on public holidays. The switch works as above: on = automatic for the next 12 months.",

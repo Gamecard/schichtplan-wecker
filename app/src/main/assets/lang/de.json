@@ -147,6 +147,8 @@
   "wecker.toast_no_weekdays": "{name}: keine Wochentage gewählt – unten antippen",
   "wecker.toast_no_free_days": "Im Rhythmus gibt es keine unbelegten Tage an den gewählten Wochentagen",
   "wecker.toast_no_shift_days": "Im Rhythmus gibt es keine {name}-Tage – erst unter Schichtplan eintragen",
+  "wecker.state_plan_ended": "An – einmaliger Plan seit {date} zu Ende",
+  "wecker.toast_plan_ended": "Der einmalige Plan endete am {date}, deshalb gibt es keine {name}-Wecker mehr – unter Schichtplan die Startwoche ändern oder „Rhythmus wiederholen“ einschalten",
   "wecker.toast_none_due": "{name}: automatisch an – zurzeit kein Wecker fällig",
   "free.title": "Wecker für unbelegte Tage",
   "free.intro": "Für Tage ohne Eintrag im Rhythmus (z. B. freie Wochenenden), nur an den gewählten Wochentagen und nie an Feiertagen. Der Schalter wirkt wie oben: an = automatisch für die nächsten 12 Monate.",

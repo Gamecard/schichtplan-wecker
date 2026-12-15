@@ -11,6 +11,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -257,17 +258,34 @@ class AlarmService : Service() {
             .build()
     }
 
-    private fun createPlayer(uri: android.net.Uri) = MediaPlayer().apply {
-        setAudioAttributes(alarmAttributes())
-        setDataSource(this@AlarmService, uri)
-        isLooping = true
-        val rising = AlarmOptions.risingVolume(this@AlarmService)
-        if (rising) setVolume(RISING_START, RISING_START)
-        setOnPreparedListener {
-            it.start()
-            if (rising) startRisingVolume(it)
+    /** [onFailed]: Datei lesbar, aber nicht abspielbar (beschädigt, unbekanntes Format) – das meldet Android erst später. */
+    private fun createPlayer(uri: Uri, onFailed: () -> Unit): MediaPlayer {
+        val player = MediaPlayer()
+        try {
+            player.setAudioAttributes(alarmAttributes())
+            player.setDataSource(this, uri)
+            player.isLooping = true
+            val rising = AlarmOptions.risingVolume(this)
+            if (rising) player.setVolume(RISING_START, RISING_START)
+            player.setOnPreparedListener {
+                it.start()
+                if (rising) startRisingVolume(it)
+            }
+            player.setOnErrorListener { mp, what, extra ->
+                Log.e(TAG, "Weckton nicht abspielbar ($what/$extra): $uri")
+                if (mediaPlayer === mp) {
+                    mediaPlayer = null
+                    mp.release()
+                    onFailed()
+                }
+                true
+            }
+            player.prepareAsync()
+            return player
+        } catch (e: Exception) {
+            player.release()
+            throw e
         }
-        prepareAsync()
     }
 
     /** Lautstärke in Schritten von leise auf voll (innerhalb der Alarm-Lautstärke des Systems). */
@@ -284,20 +302,34 @@ class AlarmService : Service() {
         }
     }
 
-    private fun startSound() {
-        mediaPlayer = try {
-            createPlayer(AlarmReceiver.getAlarmSoundUri(this))
+    /** Eigener Ton bzw. Standard-Weckton, danach die übrigen Systemtöne – ein Wecker darf nicht stumm bleiben. */
+    private fun soundCandidates(): List<Uri> {
+        // Darf nie werfen: Scheitert schon die Auswahl des eigenen Tons, bleiben die Systemtöne
+        val preferred = try { AlarmReceiver.getAlarmSoundUri(this) } catch (e: Exception) {
+            Log.e(TAG, "Weckton nicht ermittelbar", e)
+            null
+        }
+        return listOfNotNull(
+            preferred,
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        ).distinct()
+    }
+
+    /** Spielt den ersten abspielbaren Ton; scheitert einer (sofort oder beim Laden), kommt der nächste. */
+    private fun startSound(candidates: List<Uri> = soundCandidates()) {
+        val uri = candidates.firstOrNull()
+        if (uri == null) {
+            Log.e(TAG, "Kein Weckton abspielbar – nur Vibration")
+            return
+        }
+        val rest = candidates.drop(1)
+        try {
+            mediaPlayer = createPlayer(uri) { startSound(rest) }
         } catch (e: Exception) {
-            Log.e(TAG, "Alarm-Sound Fehler, Fallback auf Standard", e)
-            try {
-                createPlayer(
-                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                        ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                )
-            } catch (e2: Exception) {
-                Log.e(TAG, "Auch Fallback-Sound fehlgeschlagen", e2)
-                null
-            }
+            Log.e(TAG, "Weckton nicht ladbar: $uri", e)
+            startSound(rest)
         }
     }
 

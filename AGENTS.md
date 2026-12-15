@@ -116,6 +116,8 @@ Die App nutzt Material Design 3 mit tonalen Paletten, abgeleitet vom Seed `#4758
 - BAL-Sperre: Aus dem Hintergrund blockiert Android den direkten Start der `AlarmActivity` (Gerätetest Android 16). Bei gesperrtem Bildschirm übernimmt der Full-Screen-Intent (Vollbild), bei entsperrtem Handy erscheint ein Heads-up – der TON läuft in beiden Fällen, weil er im Service spielt. Es gibt nur noch EINEN Kanal (der alte `schichtplan_alarm_custom` wird gelöscht)
 
 ### Notification-Management
+- Weckton: `startSound()` probiert eigener Ton → Standard-Weckton → Klingelton → Benachrichtigungston. Der `OnErrorListener` ist Pflicht: Eine lesbare, aber nicht abspielbare Datei scheitert erst in `prepareAsync()`, ohne ihn blieb der Wecker stumm
+- `MainActivity` hat `configChanges` für Drehen/Größe (sonst lädt die WebView neu, Eingaben weg); `uiMode` bewusst NICHT
 - ❌ NIEMALS `nm.cancelAll()` — löscht alle App-Notifications
 - Die Alarm-Notification gehört zum Foreground-Service und verschwindet mit `stopForeground(STOP_FOREGROUND_REMOVE)`
 
@@ -133,7 +135,9 @@ Die App nutzt Material Design 3 mit tonalen Paletten, abgeleitet vom Seed `#4758
 - Soll-Liste = `expectedAlarmsFor(ds)` für 370 Tage (Schicht passt, Wecker-Art aktiviert, Ausnahmen, Feiertage, Wochentage, Zukunft)
 - Auto-Wecker, die nicht mehr passen → gelöscht; geänderte Weckzeit → neu gesetzt. Manuelle Wecker (`auto:false`) werden NIE angefasst; heute schon fällige auch nicht (evtl. läuft Schlummern)
 - Fehlende Wecker werden nur ergänzt, wenn `S.autoSchedule[art]` an ist (Arten 1–4 und `free`)
-- `S.suppressed`: vom Nutzer gelöschte Auto-Wecker, werden nicht wieder angelegt
+- `S.suppressed`: vom Nutzer gelöschte Schicht-/Frei-Wecker samt Vorwecker-Schlüssel, werden nicht wieder angelegt – auch wenn der gelöschte Wecker von Hand gestellt war oder es noch keinen Vorwecker gab
+- Beim Start IMMER `armWindow()` (Bridge `syncAlarmWindow`), auch ohne Planänderung: Nach der Übertragung auf ein neues Handy liegen die Wecker im gesicherten `AlarmStore`, sind bei Android aber nicht gestellt (Emulator: 263 angezeigt, 0 scharf)
+- `onAppResumed` → `refreshAfterPause()`: Die App bleibt tagelang im Speicher; bei Rückkehr nach Tageswechsel/Klingeln werden Liste, „heute“ und der 12-Monats-Vorrat aktualisiert
 - Auslöser: jede Planänderung ruft `scheduleResync()` (800 ms gebündelt)
 - `S.skipHolidaysShift` (Standard `false`): Schicht-Wecker an Feiertagen auslassen. Freie-Tage-Wecker lassen Feiertage immer aus
 

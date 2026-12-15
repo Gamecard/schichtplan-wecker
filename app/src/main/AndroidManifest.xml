@@ -25,8 +25,11 @@
         android:theme="@style/Theme.Schichtwecker"
 >
 
+        <!-- Drehen/Größe ändern: Activity bleibt bestehen, sonst lädt die WebView neu und Eingaben
+             (z. B. in der Einrichtung) gehen verloren. uiMode NICHT aufnehmen: hell/dunkel braucht das neue Theme -->
         <activity
             android:name="de.schichtwecker.app.MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation"
             android:exported="true"
             android:theme="@style/Theme.Schichtwecker">
             <intent-filter>

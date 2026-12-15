@@ -42,6 +42,9 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val PREFS_NAME = "schichtplan_prefs"
+        private const val STATE_EXPORT = "pendingExport"
+        /** Größter Text, der einen Neuaufbau der Activity überdauert (der gesicherte Zustand hat ein Größenlimit). */
+        private const val STATE_EXPORT_MAX_CHARS = 200_000
         const val KEY_RINGTONE_URI = "ringtone_uri"
         const val KEY_RINGTONE_NAME = "ringtone_name"
         const val KEY_USE_CUSTOM_RINGTONE = "use_custom_ringtone"
@@ -128,8 +131,9 @@ class MainActivity : ComponentActivity() {
     private fun writePendingExport(uri: Uri?, successText: String) {
         val text = pendingExportText
         pendingExportText = null
-        if (uri == null || text == null) return
+        if (uri == null) return
         try {
+            if (text == null) throw IllegalStateException("Kein Text vorgemerkt")
             contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
                 ?: throw IllegalStateException("Kein Ausgabestrom")
             toast(successText)
@@ -253,6 +257,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingExportText = savedInstanceState?.getString(STATE_EXPORT)
         onBackPressedDispatcher.addCallback(this, backCallback)
         enableEdgeToEdge()
         requestPermissions()
@@ -265,6 +270,13 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    // Der Speichern-Dialog ist eine fremde App: Wird diese Activity solange neu erzeugt (z. B. Wechsel
+    // hell/dunkel), muss der vorgemerkte Text erhalten bleiben – sonst entsteht eine leere Datei.
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pendingExportText?.takeIf { it.length <= STATE_EXPORT_MAX_CHARS }?.let { outState.putString(STATE_EXPORT, it) }
     }
 
     // WebView im Hintergrund anhalten (Rendering, Animationen) – spart Strom.

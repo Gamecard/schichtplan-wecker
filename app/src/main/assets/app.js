@@ -588,10 +588,11 @@ window.onerror=function(msg,src,line,col,err){
     if(!_holCache[ck]) _holCache[ck]=holidays(y,bl,c);
     return _holCache[ck][ds];
   }
-  function isFuture(ds,time){
+  function alarmMs(ds,time){
     var p=ds.split('-').map(Number), t=String(time||'').split(':').map(Number);
-    return new Date(p[0],p[1]-1,p[2],t[0]||0,t[1]||0,0,0).getTime()>Date.now();
+    return new Date(p[0],p[1]-1,p[2],t[0]||0,t[1]||0,0,0).getTime();
   }
+  function isFuture(ds,time){ return alarmMs(ds,time)>Date.now(); }
   function hasBridge(fn){ return !!(window.Android&&typeof window.Android[fn]==='function'); }
   /* Wecker, die an diesem Tag laut Plan fällig wären (Wecker-Art eingeschaltet, Schicht passt) */
   function expectedAlarmsFor(ds){
@@ -652,6 +653,8 @@ window.onerror=function(msg,src,line,col,err){
     catch(x){ return false; }
   }
   function bridgeCancel(key){ try{ if(hasBridge('cancelAlarm')) window.Android.cancelAlarm(key); }catch(x){} }
+  /* Gespeicherte Wecker bei Android scharf stellen, soweit sie es noch nicht sind (nur die nächsten, Limit 500) */
+  function armWindow(){ if(hasBridge('syncAlarmWindow')){ try{ window.Android.syncAlarmWindow(); }catch(e){} } }
   function resyncAlarms(opts){
     opts=opts||{};
     var r={added:0,removed:0,updated:0,errors:0};
@@ -668,12 +671,17 @@ window.onerror=function(msg,src,line,col,err){
     Object.keys(expected).forEach(function(k){
       var x=expected[k];
       if(!S.autoSchedule[x.e.kind]||S.suppressed.indexOf(k)!==-1) return;
-      if(S.activeAlarms.some(function(a){return a.alarmKey===k;})) return;
-      if(bridgeSet(x.ds,x.e)){ addActiveAlarm(x.ds,k,x.e.time,x.e.name,true); r.added++; } else r.errors++;
+      var old=S.activeAlarms.filter(function(a){return a.alarmKey===k;})[0];
+      // Heute schon geklingelt, danach spätere Weckzeit eingestellt → noch einmal stellen (Schlummern läuft unter
+      // eigenem Schlüssel weiter). Kommende und von Hand gestellte Wecker bleiben unberührt.
+      if(old&&(!old.auto||isFuture(old.ds,old.time))) return;
+      if(bridgeSet(x.ds,x.e)){
+        if(old) removeActiveAlarm(old.ds,k);
+        addActiveAlarm(x.ds,k,x.e.time,x.e.name,true); r.added++;
+      } else r.errors++;
     });
     if(r.added||r.removed||r.updated){
-      // Android hält nur die nächsten Wecker scharf (Limit 500) – Fenster nach Sammeländerung prüfen
-      if(hasBridge('syncAlarmWindow')){ try{ window.Android.syncAlarmWindow(); }catch(e){} }
+      armWindow();
       save(); renderCal();
     }
     if(!opts.quiet&&(r.added||r.removed||r.updated||r.errors)){
@@ -1368,7 +1376,25 @@ window.onerror=function(msg,src,line,col,err){
     renderPermWarn(st); renderReliability(st);
   }
   /* Aufruf aus MainActivity.onResume (z. B. zurück aus den Systemeinstellungen) */
-  window.onAppResumed=function(){ refreshReliability(); };
+  window.onAppResumed=function(){ refreshReliability(); refreshAfterPause(); };
+  /* Die App bleibt oft tagelang im Speicher, ohne neu zu laden: Bei der Rückkehr geklingelte Wecker austragen,
+     „heute“ weiterrücken und die nächsten 12 Monate auffüllen. Nur wenn seit der letzten Prüfung der Tag gewechselt
+     hat oder ein Wecker fällig wurde – sonst passiert nichts (ein verpasster Wecker, der im Android-Speicher liegen
+     bleibt, löst also nicht bei jeder Rückkehr einen Abgleich aus). Gewählter Monat, offenes Tages-Sheet und
+     Einrichtung bleiben. */
+  var _shownDay=todayYmd(), _checkedAt=Date.now();
+  function refreshAfterPause(){
+    var today=todayYmd(), now=Date.now(), last=_checkedAt;
+    _checkedAt=now;
+    var rang=(S.activeAlarms||[]).some(function(a){ var ms=alarmMs(a.ds,a.time); return ms>last&&ms<=now; });
+    if(today===_shownDay&&!rang) return;
+    if(today.slice(0,7)!==_shownDay.slice(0,7)&&toYmd(viewDate).slice(0,7)===_shownDay.slice(0,7)){
+      viewDate=new Date(); viewDate.setDate(1); viewDate.setHours(12,0,0,0);
+    }
+    _shownDay=today;
+    purgeExpiredAlarms(); syncWithNative(); resyncAlarms({quiet:true});
+    renderHdrIcon(); renderCal();
+  }
 
   /* „Nächster Wecker“ über dem Kalender */
   function renderNextAlarm(){
@@ -1543,15 +1569,17 @@ window.onerror=function(msg,src,line,col,err){
   }
   function cancelAlarm(ds,key){
     bridgeCancel(key);
-    var a=S.activeAlarms.find(function(x){return x.ds===ds&&x.alarmKey===key;});
-    // gelöschten Auto-Wecker nicht beim nächsten Abgleich wieder anlegen
-    if(a&&a.auto&&S.suppressed.indexOf(key)===-1) S.suppressed.push(key);
+    var suppress=function(k){ if(S.suppressed.indexOf(k)===-1) S.suppressed.push(k); };
+    // Gelöscht bleibt gelöscht: Schlüssel, die der Abgleich selbst anlegt, sperren – auch wenn der Wecker zuletzt von
+    // Hand gestellt war (gleicher Schlüssel, sonst käme der automatische zurück)
+    if(/^(pre-)?shift-|^free-day-/.test(key)) suppress(key);
     removeActiveAlarm(ds,key);
     // Zum Schicht-Wecker gehörenden Vorwecker mitlöschen
     if(/^shift-/.test(key)){
       var pk='pre-'+key, pa=S.activeAlarms.find(function(x){return x.alarmKey===pk;});
       bridgeCancel(pk);
-      if(pa){ removeActiveAlarm(pa.ds,pk); if(S.suppressed.indexOf(pk)===-1) S.suppressed.push(pk); }
+      if(pa) removeActiveAlarm(pa.ds,pk);
+      suppress(pk);   // auch wenn es noch keinen gibt: Vorwecker wird evtl. erst später eingeschaltet
     }
     save(); renderCal(); closeSheet(); toast(t('sheet.deleted'));
   }
@@ -2245,7 +2273,7 @@ window.onerror=function(msg,src,line,col,err){
   $('importProfileBtn').onclick=importProfileFile;
   /* App geht in den Hintergrund: ausstehenden Abgleich sofort ausführen */
   document.addEventListener('visibilitychange',function(){
-    if(!document.hidden) refreshReliability();   // zurück aus den Systemeinstellungen
+    if(!document.hidden) window.onAppResumed();   // zurück aus den Systemeinstellungen bzw. am nächsten Tag
     if(document.hidden&&_resyncTid){ clearTimeout(_resyncTid); _resyncTid=null; resyncAlarms(); }
   });
   $('skipHolShift').addEventListener('change',function(e){
@@ -2490,7 +2518,10 @@ window.onerror=function(msg,src,line,col,err){
   $('weeksVal').textContent=S.weeksCount;
   renderRegionUi();
   $('skipHolShift').checked=S.skipHolidaysShift;
-  syncWithNative(); resyncAlarms({quiet:true}); showAppVersion(); updateAlarmOptionsUi(); refreshReliability();
+  // armWindow immer: Nach der Übertragung auf ein neues Handy sind die Wecker gespeichert, bei Android aber nicht gestellt
+  syncWithNative();
+  (function(){ var r=resyncAlarms({quiet:true}); if(!(r.added||r.removed||r.updated)) armWindow(); })();   // sonst schon im Abgleich
+  showAppVersion(); updateAlarmOptionsUi(); refreshReliability();
   renderAlarmSettings(); renderFreeAlarmSettings(); renderPat(); renderPatHint(); renderEx(); renderCal(); updateRingtoneUI();
   /* Wizard beim allerersten Start anzeigen */
   var wizSeen=S.wizardDone; try{ wizSeen=wizSeen||!!localStorage.getItem(WIZ_KEY); }catch(e){}

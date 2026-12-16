@@ -74,7 +74,7 @@ schichtplan-wecker/
 - Web-Tests: `cd tests && npm install && npm test`
 - Android-Lint: `./gradlew lintDebug` (muss fehlerfrei sein)
 - GitHub Actions führt beides bei jedem Push aus und baut eine Debug-APK (Artefakt `app-debug`)
-- Release: `versionName` in `app/build.gradle.kts` erhöhen, committen, Tag `v<versionName>` pushen (z. B. `git tag v1.5 && git push origin v1.5`). Der Workflow baut die signierte APK und legt ein GitHub-Release an. Dafür müssen die Secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` gesetzt sein
+- Release: `versionCode` und `versionName` in `app/build.gradle.kts` erhöhen, committen und entweder den Tag `v<versionName>` pushen (z. B. `git tag v1.22 && git push origin v1.22`) oder auf GitHub ein neues Release mit Tag `v<versionName>` anlegen. Der Workflow baut die signierte APK (`Schichtwecker-<versionName>.apk`), prüft die Signatur per `apksigner` und legt das GitHub-Release an bzw. hängt die APK an ein bereits bestehendes Release an (ist dort schon eine gleichnamige APK hinterlegt, bleibt sie unangetastet). Dafür sind im Repository die Actions-Secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` und `KEY_PASSWORD` hinterlegt.
 
 ## Installation
 
@@ -100,6 +100,16 @@ keytool -genkeypair -v -keystore release.jks -alias release -keyalg RSA -keysize
 ```
 
 Danach `./gradlew assembleRelease`. Ohne `keystore.properties` wird die Release-APK unsigniert gebaut.
+
+Für den automatischen Release-Build in GitHub Actions werden dieselben vier Werte als Repository-Secrets hinterlegt (einmalig bzw. nach Schlüsselwechsel):
+
+```bash
+base64 -w0 release.jks | gh secret set KEYSTORE_BASE64
+gh secret set KEYSTORE_PASSWORD   # Wert von storePassword
+gh secret set KEY_ALIAS           # Wert von keyAlias
+gh secret set KEY_PASSWORD        # Wert von keyPassword
+```
+
 ## Lizenz
 
 Dieser Code steht unter der **PolyForm Noncommercial License 1.0.0** (vollständiger Text: [LICENSE.md](LICENSE.md), Original: https://polyformproject.org/licenses/noncommercial/1.0.0).

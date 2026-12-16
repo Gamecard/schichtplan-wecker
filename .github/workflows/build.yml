@@ -80,26 +80,41 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "::error::Secret KEYSTORE_BASE64 fehlt – ohne Signatur lässt sich die APK nicht als Update installieren"; exit 1
-          fi
-          echo "$KEYSTORE_BASE64" | base64 -d > release.jks
+          for secret in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!secret}" ]; then
+              echo "::error::Secret $secret fehlt – ohne vollständige Signierdaten lässt sich die APK nicht als Update installieren"
+              exit 1
+            fi
+          done
+          printf '%s' "$KEYSTORE_BASE64" | tr -d ' \t\r\n' | base64 -d > release.jks
           printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
             "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
 
       - name: Android-SDK-Plattform installieren
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36.1" > /dev/null
 
-      - name: Release-APK bauen
-        run: ./gradlew assembleRelease
+      - name: Release-APK bauen und Signatur prüfen
+        run: |
+          ./gradlew assembleRelease
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n1)
+          "$APKSIGNER" verify app/build/outputs/apk/release/app-release.apk
 
       - name: GitHub-Release veröffentlichen
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/release/app-release.apk "Schichtwecker-${GITHUB_REF_NAME#v}.apk"
-          gh release create "$GITHUB_REF_NAME" "Schichtwecker-${GITHUB_REF_NAME#v}.apk" \
-            --title "Schichtwecker ${GITHUB_REF_NAME#v}" --generate-notes
+          APK="Schichtwecker-${GITHUB_REF_NAME#v}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            if gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' | grep -Fxq "$APK"; then
+              echo "Release $GITHUB_REF_NAME enthält $APK bereits – vorhandene Datei bleibt unverändert."
+            else
+              gh release upload "$GITHUB_REF_NAME" "$APK"
+            fi
+          else
+            gh release create "$GITHUB_REF_NAME" "$APK" \
+              --title "Schichtwecker ${GITHUB_REF_NAME#v}" --generate-notes
+          fi
 
       - name: Schlüssel entfernen
         if: always()

@@ -55,7 +55,8 @@
 - Build: `./gradlew assembleDebug`
 - APK: `app/build/outputs/apk/debug/app-debug.apk`
 - Release: `isMinifyEnabled = true`, `isShrinkResources = true`
-- Release-Signierung: Werte aus `keystore.properties` im Repo-Root (NICHT committen, in .gitignore); ohne die Datei baut Release unsigniert
+- Release-Signierung lokal: Werte aus `keystore.properties` im Repo-Root (NICHT committen, in .gitignore); ohne die Datei baut Release unsigniert
+- Release-Signierung in GitHub Actions (`.github/workflows/build.yml`, Job `release` bei Tag `v*`): nutzt die im Repo hinterlegten Actions-Secrets `KEYSTORE_BASE64` (Base64 von `release.jks`), `KEYSTORE_PASSWORD`, `KEY_ALIAS` und `KEY_PASSWORD`, prüft die fertige APK mit `apksigner verify` und veröffentlicht `Schichtwecker-<versionName>.apk` (legt das Release neu an, hängt die APK an ein bestehendes Release ohne APK an, oder lässt eine bereits hochgeladene gleichnamige APK unverändert)
 
 ## Bekannte Patterns
 

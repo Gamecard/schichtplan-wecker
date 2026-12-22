@@ -82,4 +82,41 @@ class RustCoreFfiTest {
         assertTrue(engine.getState().migratedFromV1)
         assertEquals("BY", engine.getState().regionCode)
     }
+
+    @Test
+    fun uniffi_ui_viewmodels_and_wizard_workflow_are_stateless_and_localized() {
+        val engine = SchichtplanEngine.newInMemory("de")
+        val nowMs = Instant.parse("2027-01-04T08:00:00Z").toEpochMilli()
+        val tz = "Europe/Berlin"
+
+        // Einrichtungs-Assistent: Vorlage "fs" (2 Wochen Früh/Spät) wählen und übernehmen
+        var draft = engine.getWizardInitialDraft(nowMs, tz)
+        draft = engine.applyWizardTemplate(draft, "fs")
+        val step2Vm = engine.getWizardView(draft, 1u, nowMs, tz)
+        assertEquals(2u.toUByte(), draft.weeksCount)
+        assertTrue(step2Vm.templates.any { it.id == "fs" && it.isActive })
+
+        engine.commitWizardDraft(draft)
+        assertTrue(engine.getState().wizardDone)
+
+        // Plan-, Wecker-, Schicht-, Tages-Sheet- & Alle-Wecker-Views abrufen
+        val planVm = engine.getPlanTabView(2027, 1u, nowMs, tz)
+        assertTrue(planVm.hasNextAlarm)
+        assertTrue(planVm.totalUpcomingCount > 200u)
+        assertEquals(3, planVm.previewAlarms.size)
+
+        val weckerVm = engine.getWeckerTabView(nowMs, tz)
+        assertEquals(4, weckerVm.shiftRows.size)
+        assertTrue(weckerVm.shiftRows[1].enabled) // Frühschicht durch Wizard aktiv
+
+        val schichtVm = engine.getSchichtTabView(nowMs, tz)
+        assertEquals(2u.toUByte(), schichtVm.weeksCount)
+        assertEquals(16, schichtVm.regionOptions.size) // 16 deutsche Bundesländer
+
+        val dayVm = engine.getDaySheetView(LocalDate(2027, 1u, 5u), nowMs, tz)
+        assertEquals(1, dayVm.alarmsOnDay.size)
+
+        val allVm = engine.getAllAlarmsView(nowMs, tz)
+        assertTrue(allVm.groups.isNotEmpty())
+    }
 }

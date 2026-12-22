@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Material Design 3 Dark Palette (Seed #4758A8) -->
+    <color name="surface_bg">#121318</color>
+    <color name="surface_card">#1D1E26</color>
+    <color name="surface_elevated">#252631</color>
+    <color name="surface_chip">#2A2B36</color>
+    <color name="on_surface">#E4E1E9</color>
+    <color name="on_surface_muted">#9E9DAA</color>
+    <color name="outline_border">#45464F</color>
+
+    <color name="primary">#B8C4FF</color>
+    <color name="on_primary">#142778</color>
+    <color name="primary_container">#2E3F8F</color>
+    <color name="on_primary_container">#DDE1FF</color>
+
+    <color name="danger">#FFB4AB</color>
+    <color name="on_danger">#690005</color>
+    <color name="danger_container">#5C1313</color>
+    <color name="on_danger_container">#FFDAD6</color>
+
+    <color name="warn_container">#463508</color>
+    <color name="on_warn_container">#FFE08E</color>
+    <color name="ok_container">#133D23</color>
+    <color name="on_ok_container">#A6F2BF</color>
+
+    <!-- Schichtfarben (Dark) -->
+    <color name="shift_empty_bg">#23242E</color>
+    <color name="shift_empty_fg">#9E9DAA</color>
+    <color name="shift_free_bg">#153D29</color>
+    <color name="shift_free_fg">#9EEBC0</color>
+    <color name="shift_early_bg">#473407</color>
+    <color name="shift_early_fg">#FFDF8E</color>
+    <color name="shift_late_bg">#4E2508</color>
+    <color name="shift_late_fg">#FFB688</color>
+    <color name="shift_night_bg">#232F6E</color>
+    <color name="shift_night_fg">#C5CFFF</color>
+    <color name="shift_exception_bg">#4A1E52</color>
+    <color name="shift_exception_fg">#F7B8FF</color>
+    <color name="shift_holiday_bg">#52192B</color>
+    <color name="shift_holiday_fg">#FFB2C5</color>
+
+    <!-- Anime-Akzente (Dark) -->
+    <color name="anime_bubble_bg">#251D42</color>
+    <color name="anime_bubble_border">#8A5BA8</color>
+    <color name="anime_accent">#FF9FCB</color>
+
+    <color name="scrim_overlay">#AA000000</color>
+</resources>

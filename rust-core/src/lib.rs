@@ -11,6 +11,7 @@ pub mod model;
 pub mod schedule;
 pub mod storage;
 pub mod time_tz;
+pub mod ui_views;
 
 use std::path::Path;
 use std::sync::RwLock;
@@ -24,6 +25,12 @@ pub use crate::model::{
     ThemeMode, VisualDesign, WallTime, WidgetSummary,
 };
 
+pub use crate::ui_views::{
+    AlarmListItem, AlarmMonthGroup, AllAlarmsView, DaySheetView, ExceptionRowView,
+    FreeDayAlarmRowView, HeaderAndNavView, MinuteChoice, PlanTabView, SchichtTabView,
+    ShiftAlarmRowView, WeckerTabView, WizardDraft, WizardShiftTimeRow, WizardTemplateCard,
+    WizardView,
+};
 use crate::holidays::{is_valid_region, localized_regions, sanitize_region};
 use crate::i18n::{
     LangTable, MAX_CUSTOM_LANG_BYTES, Translator, export_language_template_json, is_valid_lang_code,
@@ -559,6 +566,252 @@ impl SchichtplanEngine {
         guard.state.design = design;
         guard.state.wizard_done = wizard_done;
         persist_state_atomic(&self.paths, &guard.state)
+    }
+
+    pub fn set_custom_ringtone(
+        &self,
+        uri: Option<String>,
+        display_name: Option<String>,
+    ) -> Result<(), CoreError> {
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        guard.state.behavior.custom_ringtone_uri = uri.filter(|s| !s.trim().is_empty());
+        guard.state.behavior.custom_ringtone_name = display_name.filter(|s| !s.trim().is_empty());
+        persist_state_atomic(&self.paths, &guard.state)
+    }
+
+    /// Schaltet das Farbschema reihum (`System -> Light -> Dark -> System`) und gibt den neuen Modus zurück.
+    pub fn cycle_theme(&self) -> Result<ThemeMode, CoreError> {
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        let next = match guard.state.theme {
+            ThemeMode::System => ThemeMode::Light,
+            ThemeMode::Light => ThemeMode::Dark,
+            ThemeMode::Dark => ThemeMode::System,
+        };
+        guard.state.theme = next;
+        persist_state_atomic(&self.paths, &guard.state)?;
+        Ok(next)
+    }
+
+    /// Schaltet das versteckte Design (`Classic <-> Anime`) um und liefert `(neues_design, toast_text)`.
+    pub fn toggle_visual_design(&self) -> Result<String, CoreError> {
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        let next = match guard.state.design {
+            VisualDesign::Classic => VisualDesign::Anime,
+            VisualDesign::Anime => VisualDesign::Classic,
+        };
+        guard.state.design = next;
+        persist_state_atomic(&self.paths, &guard.state)?;
+        let tr = guard.translator();
+        let key = match next {
+            VisualDesign::Anime => "design.anime_on",
+            VisualDesign::Classic => "design.classic_on",
+        };
+        Ok(tr.t(key, &[]))
+    }
+
+    /// Schaltet den automatischen Wecker einer Schicht um und liefert direkt die lokalisierte Toast-Meldung.
+    pub fn set_shift_auto_with_toast(
+        &self,
+        shift: ShiftType,
+        enabled: bool,
+        now_utc_ms: i64,
+        tz_id: String,
+    ) -> Result<String, CoreError> {
+        let tz = parse_tz(&tz_id)?;
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        if let Some(mut rule) = guard.state.rule_for_shift(shift) {
+            rule.enabled = enabled;
+            guard.state.set_rule_for_shift(shift, rule);
+            if enabled {
+                let suffix = format!("-t{}", shift.to_v1_code());
+                guard.state.suppressed_keys.retain(|k| !k.ends_with(&suffix));
+            }
+            persist_state_atomic(&self.paths, &guard.state)?;
+        }
+        let tr = guard.translator();
+        Ok(ui_views::build_shift_toggle_toast(
+            &guard.state,
+            shift,
+            now_utc_ms,
+            tz,
+            &tr,
+        ))
+    }
+
+    /// Schaltet den automatischen Wecker für unbelegte Tage um und liefert direkt die lokalisierte Toast-Meldung.
+    pub fn set_free_day_auto_with_toast(
+        &self,
+        enabled: bool,
+        now_utc_ms: i64,
+        tz_id: String,
+    ) -> Result<String, CoreError> {
+        let tz = parse_tz(&tz_id)?;
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        guard.state.free_day_alarm.enabled = enabled;
+        if enabled {
+            guard
+                .state
+                .suppressed_keys
+                .retain(|k| !k.starts_with("free-day-"));
+        }
+        persist_state_atomic(&self.paths, &guard.state)?;
+        let tr = guard.translator();
+        Ok(ui_views::build_free_day_toggle_toast(
+            &guard.state,
+            now_utc_ms,
+            tz,
+            &tr,
+        ))
+    }
+
+    // ── Zustandslose ViewModels für die native Android-UI ──────────────────
+
+    pub fn get_header_and_nav_view(
+        &self,
+        now_utc_ms: i64,
+        tz_id: String,
+    ) -> Result<HeaderAndNavView, CoreError> {
+        let tz = parse_tz(&tz_id)?;
+        let guard = self.inner.read().expect("RwLock vergiftet");
+        let tr = guard.translator();
+        Ok(ui_views::build_header_and_nav(
+            &guard.state,
+            now_utc_ms,
+            tz,
+            &tr,
+        ))
+    }
+
+    pub fn get_plan_tab_view(
+        &self,
+        year: i32,
+        month: u8,
+        now_utc_ms: i64,
+        tz_id: String,
+    ) -> Result<PlanTabView, CoreError> {
+        let tz = parse_tz(&tz_id)?;
+        let guard = self.inner.read().expect("RwLock vergiftet");
+        let tr = guard.translator();
+        ui_views::build_plan_tab_view(&guard.state, year, month, now_utc_ms, tz, &tr)
+    }
+
+    pub fn get_all_alarms_view(
+        &self,
+        now_utc_ms: i64,
+        tz_id: String,
+    ) -> Result<AllAlarmsView, CoreError> {
+        let tz = parse_tz(&tz_id)?;
+        let guard = self.inner.read().expect("RwLock vergiftet");
+        let tr = guard.translator();
+        Ok(ui_views::build_all_alarms_view(
+            &guard.state,
+            now_utc_ms,
+            tz,
+            &tr,
+        ))
+    }
+
+    pub fn get_day_sheet_view(
+        &self,
+        date: LocalDate,
+        now_utc_ms: i64,
+        tz_id: String,
+    ) -> Result<DaySheetView, CoreError> {
+        let tz = parse_tz(&tz_id)?;
+        let guard = self.inner.read().expect("RwLock vergiftet");
+        let tr = guard.translator();
+        ui_views::build_day_sheet_view(&guard.state, date, now_utc_ms, tz, &tr)
+    }
+
+    pub fn get_wecker_tab_view(
+        &self,
+        now_utc_ms: i64,
+        tz_id: String,
+    ) -> Result<WeckerTabView, CoreError> {
+        let tz = parse_tz(&tz_id)?;
+        let guard = self.inner.read().expect("RwLock vergiftet");
+        let tr = guard.translator();
+        Ok(ui_views::build_wecker_tab_view(
+            &guard.state,
+            now_utc_ms,
+            tz,
+            &tr,
+        ))
+    }
+
+    pub fn get_schicht_tab_view(
+        &self,
+        now_utc_ms: i64,
+        tz_id: String,
+    ) -> Result<SchichtTabView, CoreError> {
+        let tz = parse_tz(&tz_id)?;
+        let guard = self.inner.read().expect("RwLock vergiftet");
+        let tr = guard.translator();
+        Ok(ui_views::build_schicht_tab_view(
+            &guard.state,
+            guard.custom_lang.as_ref(),
+            now_utc_ms,
+            tz,
+            &tr,
+        ))
+    }
+
+    pub fn get_wizard_initial_draft(
+        &self,
+        now_utc_ms: i64,
+        tz_id: String,
+    ) -> Result<WizardDraft, CoreError> {
+        let tz = parse_tz(&tz_id)?;
+        let guard = self.inner.read().expect("RwLock vergiftet");
+        Ok(ui_views::create_initial_wizard_draft(
+            &guard.state,
+            now_utc_ms,
+            tz,
+        ))
+    }
+
+    pub fn apply_wizard_template(&self, draft: WizardDraft, template_id: String) -> WizardDraft {
+        ui_views::apply_template_to_wizard_draft(draft, &template_id)
+    }
+
+    pub fn get_wizard_view(
+        &self,
+        draft: WizardDraft,
+        step: u8,
+        now_utc_ms: i64,
+        tz_id: String,
+    ) -> Result<WizardView, CoreError> {
+        let tz = parse_tz(&tz_id)?;
+        let guard = self.inner.read().expect("RwLock vergiftet");
+        let tr = guard.translator();
+        Ok(ui_views::build_wizard_view(
+            &guard.state,
+            &draft,
+            step,
+            now_utc_ms,
+            tz,
+            &tr,
+        ))
+    }
+
+    pub fn commit_wizard_draft(&self, draft: WizardDraft) -> Result<(), CoreError> {
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        ui_views::commit_wizard_draft_to_state(&mut guard.state, &draft)?;
+        persist_state_atomic(&self.paths, &guard.state)
+    }
+
+    pub fn mark_wizard_seen(&self) -> Result<(), CoreError> {
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        if !guard.state.wizard_done {
+            guard.state.wizard_done = true;
+            persist_state_atomic(&self.paths, &guard.state)?;
+        }
+        Ok(())
+    }
+
+    pub fn format_date(&self, template_key: String, date: LocalDate) -> String {
+        let guard = self.inner.read().expect("RwLock vergiftet");
+        guard.translator().format_local_date(&template_key, date)
     }
 
     pub fn reset_all(&self, now_utc_ms: i64, tz_id: String) -> Result<(), CoreError> {

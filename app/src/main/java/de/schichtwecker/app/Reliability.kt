@@ -12,6 +12,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import androidx.core.net.toUri
+import de.schichtwecker.app.uniffi.SchichtplanEngine
 import org.json.JSONObject
 
 /**
@@ -19,6 +20,140 @@ import org.json.JSONObject
  * Prüft Systemeinstellungen, die Wecker verhindern oder verzögern können.
  */
 object Reliability {
+
+    enum class Level { CRIT, WARN, TIP }
+
+    data class CheckRow(
+        val id: String,
+        val isGood: Boolean,
+        val level: Level,
+        val text: String,
+        val target: String
+    )
+
+    data class Report(
+        val checks: List<CheckRow>,
+        val problemCount: Int,
+        val hasCriticalProblem: Boolean,
+        val firstCritical: CheckRow?,
+        val isPowerSaveMode: Boolean,
+        val summaryText: String
+    )
+
+    /**
+     * Versionsabhängige Auswertung aller Zuverlässigkeits-Punkte mit lokalisierten Texten aus dem Rust-Core.
+     */
+    fun evaluateReport(context: Context, engine: SchichtplanEngine): Report {
+        val rows = ArrayList<CheckRow>(6)
+
+        // 1. Benachrichtigungen (App + Wecker-Kanal)
+        val notifsOk = appNotificationsEnabled(context) && alarmChannelEnabled(context)
+        rows.add(
+            CheckRow(
+                id = "notifications",
+                isGood = notifsOk,
+                level = Level.CRIT,
+                text = engine.translate(if (notifsOk) "rel.notifications_ok" else "rel.notifications_bad"),
+                target = "notifications"
+            )
+        )
+
+        // 2. Exakte Alarme (ab Android 12 / API 31 prüf- und änderbar)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val exactOk = canScheduleExactAlarms(context)
+            rows.add(
+                CheckRow(
+                    id = "exact",
+                    isGood = exactOk,
+                    level = Level.CRIT,
+                    text = engine.translate(if (exactOk) "rel.exact_ok" else "rel.exact_bad"),
+                    target = "exact_alarm"
+                )
+            )
+        }
+
+        // 3. Hintergrund-Akkubeschränkung & Standby-Gruppe (ab Android 9 / API 28)
+        var bgRestricted = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            bgRestricted = runCatching {
+                context.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted ?: false
+            }.getOrDefault(false)
+            rows.add(
+                CheckRow(
+                    id = "background",
+                    isGood = !bgRestricted,
+                    level = Level.CRIT,
+                    text = engine.translate(if (!bgRestricted) "rel.background_ok" else "rel.background_bad"),
+                    target = "app_battery"
+                )
+            )
+        }
+
+        // 4. Vollbild-Wecker über Sperrbildschirm (ab Android 14 / API 34 umschaltbar)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val fsOk = canUseFullScreenIntent(context)
+            rows.add(
+                CheckRow(
+                    id = "fullscreen",
+                    isGood = fsOk,
+                    level = Level.WARN,
+                    text = engine.translate(if (fsOk) "rel.fullscreen_ok" else "rel.fullscreen_bad"),
+                    target = "full_screen"
+                )
+            )
+        }
+
+        // 5. Standby-Bucket RESTRICTED (45), falls nicht schon backgroundRestricted aktiv ist
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !bgRestricted) {
+            val bucket = runCatching {
+                context.getSystemService(UsageStatsManager::class.java)?.appStandbyBucket ?: 0
+            }.getOrDefault(0)
+            if (bucket == UsageStatsManager.STANDBY_BUCKET_RESTRICTED) {
+                rows.add(
+                    CheckRow(
+                        id = "bucket",
+                        isGood = false,
+                        level = Level.WARN,
+                        text = engine.translate("rel.bucket_bad"),
+                        target = "app_battery"
+                    )
+                )
+            }
+        }
+
+        // 6. Akku-Optimierung (Empfehlung / TIP – zählt nicht als Fehler)
+        val pm = context.getSystemService(PowerManager::class.java)
+        if (pm != null) {
+            val ignoringOpt = runCatching { pm.isIgnoringBatteryOptimizations(context.packageName) }.getOrDefault(false)
+            rows.add(
+                CheckRow(
+                    id = "battery_opt",
+                    isGood = ignoringOpt,
+                    level = Level.TIP,
+                    text = engine.translate(if (ignoringOpt) "rel.battery_opt_ok" else "rel.battery_opt_bad"),
+                    target = "battery_optimization"
+                )
+            )
+        }
+
+        val problems = rows.filter { !it.isGood && it.level != Level.TIP }
+        val firstCrit = problems.firstOrNull { it.level == Level.CRIT }
+        val powerSave = runCatching { pm?.isPowerSaveMode == true }.getOrDefault(false)
+        val summary = if (problems.isEmpty()) {
+            engine.translate("rel.all_ok")
+        } else {
+            engine.translatePlural("rel.problems", problems.size.toLong())
+        }
+
+        return Report(
+            checks = rows,
+            problemCount = problems.size,
+            hasCriticalProblem = firstCrit != null,
+            firstCritical = firstCrit,
+            isPowerSaveMode = powerSave,
+            summaryText = summary
+        )
+    }
 
     fun bucketName(bucket: Int): String = when (bucket) {
         5 -> "exempted"

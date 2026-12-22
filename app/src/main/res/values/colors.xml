@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Material Design 3 Light Palette (Seed #4758A8) -->
+    <color name="surface_bg">#FBF8FF</color>
+    <color name="surface_card">#F4F2FA</color>
+    <color name="surface_elevated">#FFFFFF</color>
+    <color name="surface_chip">#E8E6F0</color>
+    <color name="on_surface">#1B1B21</color>
+    <color name="on_surface_muted">#5B5D6B</color>
+    <color name="outline_border">#C6C5D0</color>
+
+    <color name="primary">#4758A8</color>
+    <color name="on_primary">#FFFFFF</color>
+    <color name="primary_container">#DDE1FF</color>
+    <color name="on_primary_container">#001356</color>
+
+    <color name="danger">#BA1A1A</color>
+    <color name="on_danger">#FFFFFF</color>
+    <color name="danger_container">#FFDAD6</color>
+    <color name="on_danger_container">#410002</color>
+
+    <color name="warn_container">#FFF3CD</color>
+    <color name="on_warn_container">#5C4300</color>
+    <color name="ok_container">#DCF5E3</color>
+    <color name="on_ok_container">#0B4F24</color>
+
+    <!-- Schichtfarben (Light) -->
+    <color name="shift_empty_bg">#ECEAF4</color>
+    <color name="shift_empty_fg">#5B5D6B</color>
+    <color name="shift_free_bg">#D8F2E3</color>
+    <color name="shift_free_fg">#0D5330</color>
+    <color name="shift_early_bg">#FFF0C2</color>
+    <color name="shift_early_fg">#664500</color>
+    <color name="shift_late_bg">#FFE0C8</color>
+    <color name="shift_late_fg">#733200</color>
+    <color name="shift_night_bg">#DDE1FF</color>
+    <color name="shift_night_fg">#182B78</color>
+    <color name="shift_exception_bg">#FAD8FD</color>
+    <color name="shift_exception_fg">#62186E</color>
+    <color name="shift_holiday_bg">#FFD9E2</color>
+    <color name="shift_holiday_fg">#7A1335</color>
+
+    <!-- Anime-Akzente (Light) -->
+    <color name="anime_bubble_bg">#FFF0F7</color>
+    <color name="anime_bubble_border">#E88BB8</color>
+    <color name="anime_accent">#C74B8B</color>
+
+    <color name="scrim_overlay">#88000000</color>
+</resources>

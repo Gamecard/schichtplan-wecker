@@ -24,3 +24,7 @@ keystore.properties
 
 # Testabhängigkeiten
 node_modules/
+
+# Rust & generierte NDK-Artefakte
+/target/
+/app/src/main/jniLibs/

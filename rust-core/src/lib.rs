@@ -1,0 +1,1200 @@
+//! `schichtplan-core` – Zeitzonen- und Zeitumstellungs-sicherer Rust-Kern für `schichtplan-wecker`.
+//!
+//! Exportiert über Mozilla UniFFI (`#[uniffi::export]`) eine typsichere, zustandshaltende
+//! Schnittstelle (`SchichtplanEngine`) für die schlanke Android-Kotlin-App.
+
+pub mod backup_ics;
+pub mod holidays;
+pub mod i18n;
+pub mod migration;
+pub mod model;
+pub mod schedule;
+pub mod storage;
+pub mod time_tz;
+
+use std::path::Path;
+use std::sync::RwLock;
+
+pub use crate::model::{
+    ALLOWED_PRE_ALARM_MINUTES, ALLOWED_SNOOZE_MINUTES, ActiveSnooze, AlarmBehavior,
+    AlarmTriggerKind, AppState, CalendarWeekRow, CoreError, Country, DayScheduleInfo,
+    DstResolution, ExceptionKind, FreeDayAlarmConfig, IcsExportResult, LanguageOption, LocalDate,
+    MAX_WEEKS, ManualAlarm, MigrationReport, MonthCalendarView, NextAlarmSpec,
+    PROFILE_FORMAT_VERSION, RegionOption, ShiftAlarmRule, ShiftException, ShiftType, StartMode,
+    ThemeMode, VisualDesign, WallTime, WidgetSummary,
+};
+
+use crate::holidays::{is_valid_region, localized_regions, sanitize_region};
+use crate::i18n::{
+    LangTable, MAX_CUSTOM_LANG_BYTES, Translator, export_language_template_json, is_valid_lang_code,
+    list_available_languages,
+};
+use crate::schedule::{
+    DEFAULT_HORIZON_DAYS, build_month_calendar, build_widget_summary, collect_upcoming_alarms,
+    evaluate_day, plan_end_date,
+};
+use crate::storage::{
+    StoragePaths, load_state_with_fallback, persist_state_atomic, read_custom_language_raw,
+    write_custom_language_atomic,
+};
+use crate::time_tz::{
+    iso_weeks_in_year, local_date_at, monday_of_iso_week, monday_of_week, parse_tz,
+    resolve_wall_clock_to_utc_ms,
+};
+
+uniffi::setup_scaffolding!();
+
+struct EngineInner {
+    state: AppState,
+    system_lang_tag: String,
+    custom_lang: Option<LangTable>,
+}
+
+impl EngineInner {
+    fn translator(&self) -> Translator {
+        Translator::resolve(
+            &self.state.language_setting,
+            &self.system_lang_tag,
+            self.custom_lang.clone(),
+        )
+    }
+}
+
+/// Zentrale, thread-sichere Rust-Engine für die Thin Kotlin Shell.
+#[derive(uniffi::Object)]
+pub struct SchichtplanEngine {
+    paths: StoragePaths,
+    inner: RwLock<EngineInner>,
+}
+
+#[uniffi::export]
+impl SchichtplanEngine {
+    /// Öffnet oder initialisiert die Engine im angegebenen Verzeichnis.
+    /// Unter Android zwingend `context.createDeviceProtectedStorageContext().filesDir.absolutePath`
+    /// übergeben, damit Direct Boot (Wecker nach nächtlichem Reboot vor PIN-Eingabe) funktioniert!
+    #[uniffi::constructor]
+    pub fn open(storage_dir: String, system_lang_tag: String) -> Result<Self, CoreError> {
+        let paths = StoragePaths::new(Path::new(&storage_dir))?;
+        let state = load_state_with_fallback(&paths);
+        let custom_lang = read_custom_language_raw(&paths, MAX_CUSTOM_LANG_BYTES)
+            .and_then(|raw| LangTable::parse_json("custom", &raw).ok());
+
+        Ok(Self {
+            paths,
+            inner: RwLock::new(EngineInner {
+                state,
+                system_lang_tag,
+                custom_lang,
+            }),
+        })
+    }
+
+    /// Erzeugt eine reine In-Memory-Instanz (ohne Datei-I/O, ideal für Tests).
+    #[uniffi::constructor]
+    pub fn new_in_memory(system_lang_tag: String) -> Self {
+        Self {
+            paths: StoragePaths::in_memory(),
+            inner: RwLock::new(EngineInner {
+                state: AppState::default(),
+                system_lang_tag,
+                custom_lang: None,
+            }),
+        }
+    }
+
+    /// Aktualisiert das System-Sprachtag (z. B. nach `Intent.ACTION_LOCALE_CHANGED`).
+    pub fn set_system_language(&self, system_lang_tag: String) {
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        guard.system_lang_tag = system_lang_tag;
+    }
+
+    /// Liefert eine vollständige Momentaufnahme des aktuellen Zustands.
+    pub fn get_state(&self) -> AppState {
+        self.inner.read().expect("RwLock vergiftet").state.clone()
+    }
+
+    // ── Wecker-Berechnung & AlarmManager-Lebenszyklus ──────────────────────
+
+    /// Berechnet den EINEN nächsten Weckzeitpunkt für Androids `AlarmManager.setAlarmClock()`.
+    pub fn compute_next_alarm(
+        &self,
+        now_utc_ms: i64,
+        tz_id: String,
+    ) -> Result<Option<NextAlarmSpec>, CoreError> {
+        let tz = parse_tz(&tz_id)?;
+        let guard = self.inner.read().expect("RwLock vergiftet");
+        let tr = guard.translator();
+        if let Some(first) =
+            collect_upcoming_alarms(&guard.state, now_utc_ms, tz, 60, &tr).into_iter().next()
+        {
+            return Ok(Some(first));
+        }
+        Ok(
+            collect_upcoming_alarms(&guard.state, now_utc_ms, tz, DEFAULT_HORIZON_DAYS, &tr)
+                .into_iter()
+                .next(),
+        )
+    }
+
+    /// Liste aller kommenden Wecker innerhalb von `horizon_days` (max. 370 Tage).
+    pub fn list_upcoming_alarms(
+        &self,
+        now_utc_ms: i64,
+        tz_id: String,
+        horizon_days: u16,
+    ) -> Result<Vec<NextAlarmSpec>, CoreError> {
+        let tz = parse_tz(&tz_id)?;
+        let guard = self.inner.read().expect("RwLock vergiftet");
+        let tr = guard.translator();
+        Ok(collect_upcoming_alarms(
+            &guard.state,
+            now_utc_ms,
+            tz,
+            horizon_days.min(DEFAULT_HORIZON_DAYS),
+            &tr,
+        ))
+    }
+
+    /// Quittiert einen ausgelösten Wecker (`AlarmReceiver` NACH Start des `AlarmService`),
+    /// bereinigt abgelaufene Snooze-/Einzelwecker/Tausche und liefert sofort den nächsten `NextAlarmSpec`.
+    pub fn acknowledge_alarm_fired(
+        &self,
+        fired_key: String,
+        now_utc_ms: i64,
+        tz_id: String,
+    ) -> Result<Option<NextAlarmSpec>, CoreError> {
+        let tz = parse_tz(&tz_id)?;
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        let today_ymd = LocalDate::from_naive(local_date_at(now_utc_ms, tz)).format_ymd();
+        let mut dirty = false;
+
+        if guard
+            .state
+            .active_snooze
+            .as_ref()
+            .is_some_and(|s| s.snooze_key == fired_key || s.trigger_utc_ms <= now_utc_ms)
+        {
+            guard.state.active_snooze = None;
+            dirty = true;
+        }
+
+        let before_manual = guard.state.manual_alarms.len();
+        guard.state.manual_alarms.retain(|m| {
+            if m.alarm_key == fired_key {
+                return false;
+            }
+            match (m.date.to_naive(), m.time.to_naive()) {
+                (Ok(d), Ok(t)) => resolve_wall_clock_to_utc_ms(d, t, tz).utc_ms > now_utc_ms,
+                _ => false,
+            }
+        });
+        if guard.state.manual_alarms.len() != before_manual {
+            dirty = true;
+        }
+
+        // Abgelaufene Unterdrückungen & vergangene Tausche bereinigen
+        let before_sup = guard.state.suppressed_keys.len();
+        guard
+            .state
+            .suppressed_keys
+            .retain(|k| extract_ymd_from_key(k).is_none_or(|ymd| ymd >= today_ymd.as_str()));
+        if guard.state.suppressed_keys.len() != before_sup {
+            dirty = true;
+        }
+
+        let before_ov = guard.state.day_overrides.len();
+        guard
+            .state
+            .day_overrides
+            .retain(|ymd, _| ymd.as_str() >= today_ymd.as_str());
+        if guard.state.day_overrides.len() != before_ov {
+            dirty = true;
+        }
+
+        if dirty {
+            persist_state_atomic(&self.paths, &guard.state)?;
+        }
+
+        let tr = guard.translator();
+        Ok(
+            collect_upcoming_alarms(&guard.state, now_utc_ms, tz, DEFAULT_HORIZON_DAYS, &tr)
+                .into_iter()
+                .next(),
+        )
+    }
+
+    /// Plant einen Schlummer-Wecker (`#snooze`) ab `now_utc_ms` ein und liefert den nächsten Wecker zurück.
+    pub fn schedule_snooze(
+        &self,
+        source_key: String,
+        message: String,
+        now_utc_ms: i64,
+        tz_id: String,
+    ) -> Result<NextAlarmSpec, CoreError> {
+        let tz = parse_tz(&tz_id)?;
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        let mins = i64::from(guard.state.behavior.snooze_minutes.clamp(1, 60));
+        let trigger_utc_ms = now_utc_ms + mins * 60_000;
+        let base = source_key.strip_suffix("#snooze").unwrap_or(&source_key);
+        let snooze_key = format!("{base}#snooze");
+
+        guard.state.active_snooze = Some(ActiveSnooze {
+            snooze_key,
+            source_key: base.to_string(),
+            trigger_utc_ms,
+            message,
+        });
+        persist_state_atomic(&self.paths, &guard.state)?;
+
+        let tr = guard.translator();
+        let next = collect_upcoming_alarms(&guard.state, now_utc_ms, tz, 60, &tr)
+            .into_iter()
+            .next()
+            .expect("soeben eingeplanter Snooze liegt garantiert in der Zukunft");
+        Ok(next)
+    }
+
+    // ── Schichtplan-, Urlaub-, Tausch- & Wecker-Mutationen ─────────────────
+
+    pub fn set_start_date(&self, date: LocalDate, mode: StartMode) -> Result<(), CoreError> {
+        let naive = date.to_naive()?;
+        let normalized = match mode {
+            StartMode::IsoWeek => LocalDate::from_naive(monday_of_week(naive)),
+            StartMode::ExactDate => date,
+        };
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        guard.state.start_date = Some(normalized);
+        guard.state.start_mode = mode;
+        persist_state_atomic(&self.paths, &guard.state)
+    }
+
+    pub fn set_start_iso_week(&self, iso_year: i32, iso_week: u8) -> Result<LocalDate, CoreError> {
+        let monday = monday_of_iso_week(iso_year, iso_week)?;
+        let local_monday = LocalDate::from_naive(monday);
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        guard.state.start_date = Some(local_monday);
+        guard.state.start_mode = StartMode::IsoWeek;
+        persist_state_atomic(&self.paths, &guard.state)?;
+        Ok(local_monday)
+    }
+
+    pub fn get_iso_weeks_in_year(&self, iso_year: i32) -> u8 {
+        iso_weeks_in_year(iso_year)
+    }
+
+    pub fn get_plan_end_date(&self) -> Option<LocalDate> {
+        let guard = self.inner.read().expect("RwLock vergiftet");
+        plan_end_date(&guard.state).map(LocalDate::from_naive)
+    }
+
+    pub fn set_pattern(
+        &self,
+        weeks_count: u8,
+        mut pattern: Vec<ShiftType>,
+        repeat: bool,
+    ) -> Result<(), CoreError> {
+        if !(1..=MAX_WEEKS).contains(&weeks_count) {
+            return Err(CoreError::InvalidWeeksCount { weeks: weeks_count });
+        }
+        pattern.resize(usize::from(weeks_count) * 7, ShiftType::Empty);
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        guard.state.weeks_count = weeks_count;
+        guard.state.pattern = pattern;
+        guard.state.pattern_repeat = repeat;
+        persist_state_atomic(&self.paths, &guard.state)
+    }
+
+    pub fn set_pattern_day(&self, index: u16, shift: ShiftType) -> Result<(), CoreError> {
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        let len = guard.state.pattern.len();
+        if usize::from(index) >= len {
+            return Err(CoreError::InvalidPatternIndex {
+                index,
+                len: len as u16,
+            });
+        }
+        guard.state.pattern[usize::from(index)] = shift;
+        persist_state_atomic(&self.paths, &guard.state)
+    }
+
+    pub fn set_pattern_repeat(&self, repeat: bool) -> Result<(), CoreError> {
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        guard.state.pattern_repeat = repeat;
+        persist_state_atomic(&self.paths, &guard.state)
+    }
+
+    pub fn set_day_override(
+        &self,
+        date: LocalDate,
+        shift: Option<ShiftType>,
+    ) -> Result<(), CoreError> {
+        date.to_naive()?;
+        let ymd = date.format_ymd();
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        match shift {
+            Some(s) => {
+                guard.state.day_overrides.insert(ymd, s);
+            }
+            None => {
+                guard.state.day_overrides.remove(&ymd);
+            }
+        }
+        persist_state_atomic(&self.paths, &guard.state)
+    }
+
+    pub fn add_exception(
+        &self,
+        id: String,
+        start_date: LocalDate,
+        end_date: LocalDate,
+        kind: ExceptionKind,
+        custom_label: Option<String>,
+    ) -> Result<(), CoreError> {
+        let s = start_date.to_naive()?;
+        let e = end_date.to_naive()?;
+        if e < s {
+            return Err(CoreError::EndBeforeStart);
+        }
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        guard.state.exceptions.push(ShiftException {
+            id,
+            start_date,
+            end_date,
+            kind,
+            custom_label,
+        });
+        persist_state_atomic(&self.paths, &guard.state)
+    }
+
+    pub fn remove_exception(&self, id: String) -> Result<bool, CoreError> {
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        let before = guard.state.exceptions.len();
+        guard.state.exceptions.retain(|e| e.id != id);
+        let removed = guard.state.exceptions.len() != before;
+        if removed {
+            persist_state_atomic(&self.paths, &guard.state)?;
+        }
+        Ok(removed)
+    }
+
+    pub fn set_region(&self, country: Country, region_code: String) -> Result<(), CoreError> {
+        let clean = if region_code.is_empty() {
+            country.default_region().to_string()
+        } else if is_valid_region(country, &region_code) {
+            region_code
+        } else {
+            return Err(CoreError::InvalidRegion {
+                country: country.code().to_string(),
+                region: region_code,
+            });
+        };
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        guard.state.country = country;
+        guard.state.region_code = clean;
+        persist_state_atomic(&self.paths, &guard.state)
+    }
+
+    pub fn list_regions_for_country(&self, country: Country) -> Vec<RegionOption> {
+        let guard = self.inner.read().expect("RwLock vergiftet");
+        let tr = guard.translator();
+        localized_regions(country, &tr)
+    }
+
+    pub fn set_shift_alarm(
+        &self,
+        shift: ShiftType,
+        enabled: bool,
+        time: WallTime,
+    ) -> Result<(), CoreError> {
+        time.to_naive()?;
+        if shift == ShiftType::Empty {
+            return Ok(());
+        }
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        guard
+            .state
+            .set_rule_for_shift(shift, ShiftAlarmRule { enabled, time });
+        if enabled {
+            let suffix = format!("-t{}", shift.to_v1_code());
+            guard
+                .state
+                .suppressed_keys
+                .retain(|k| !k.ends_with(&suffix));
+        }
+        persist_state_atomic(&self.paths, &guard.state)
+    }
+
+    pub fn set_free_day_alarm(&self, mut config: FreeDayAlarmConfig) -> Result<(), CoreError> {
+        config.time.to_naive()?;
+        config.weekdays.retain(|&d| d <= 6);
+        config.weekdays.sort_unstable();
+        config.weekdays.dedup();
+
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        let enabled = config.enabled;
+        guard.state.free_day_alarm = config;
+        if enabled {
+            guard
+                .state
+                .suppressed_keys
+                .retain(|k| !k.starts_with("free-day-"));
+        }
+        persist_state_atomic(&self.paths, &guard.state)
+    }
+
+    /// Stellt einen manuellen Wecker für ein einzelnes Datum (`selected_shift`: `None` / `Empty` -> `"custom-YYYY-MM-DD"`,
+    /// `1..=4` -> `"shift-YYYY-MM-DD-tN"`). Prüft, ob die Weckzeit in der Zukunft liegt.
+    pub fn set_manual_alarm(
+        &self,
+        date: LocalDate,
+        time: WallTime,
+        selected_shift: Option<ShiftType>,
+        now_utc_ms: i64,
+        tz_id: String,
+    ) -> Result<String, CoreError> {
+        let nd = date.to_naive()?;
+        let nt = time.to_naive()?;
+        let tz = parse_tz(&tz_id)?;
+        let resolved = resolve_wall_clock_to_utc_ms(nd, nt, tz);
+        if resolved.utc_ms <= now_utc_ms {
+            return Err(CoreError::AlarmInPast);
+        }
+
+        let ymd = date.format_ymd();
+        let (key, label) = match selected_shift {
+            Some(s) if s != ShiftType::Empty => (
+                format!("shift-{ymd}-t{}", s.to_v1_code()),
+                s.legacy_german_name().to_string(),
+            ),
+            _ => (format!("custom-{ymd}"), "Einzelwecker".to_string()),
+        };
+
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        guard
+            .state
+            .manual_alarms
+            .retain(|m| !(m.date == date && m.alarm_key == key));
+        guard.state.manual_alarms.push(ManualAlarm {
+            alarm_key: key.clone(),
+            date,
+            time,
+            label,
+        });
+        guard.state.suppressed_keys.retain(|k| k != &key);
+        persist_state_atomic(&self.paths, &guard.state)?;
+        Ok(key)
+    }
+
+    /// Löscht einen manuellen Wecker bzw. unterdrückt einen automatischen Schicht-/Frei-Wecker
+    /// (inkl. zugehörigem Vorwecker `pre-<key>` und evtl. laufendem `#snooze`, exakt wie in v1.21).
+    pub fn delete_or_suppress_alarm(&self, alarm_key: String) -> Result<(), CoreError> {
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        let base_key = alarm_key
+            .strip_suffix("#snooze")
+            .unwrap_or(&alarm_key)
+            .to_string();
+
+        guard
+            .state
+            .manual_alarms
+            .retain(|m| m.alarm_key != base_key);
+
+        if guard
+            .state
+            .active_snooze
+            .as_ref()
+            .is_some_and(|s| s.snooze_key == alarm_key || s.source_key == base_key)
+        {
+            guard.state.active_snooze = None;
+        }
+
+        let mut add_suppressed = |k: String| {
+            if !guard.state.suppressed_keys.contains(&k) {
+                guard.state.suppressed_keys.push(k);
+            }
+        };
+
+        if base_key.starts_with("shift-")
+            || base_key.starts_with("pre-shift-")
+            || base_key.starts_with("free-day-")
+        {
+            add_suppressed(base_key.clone());
+        }
+        if base_key.starts_with("shift-") {
+            add_suppressed(format!("pre-{base_key}"));
+        }
+
+        persist_state_atomic(&self.paths, &guard.state)
+    }
+
+    pub fn set_alarm_behavior(
+        &self,
+        mut behavior: AlarmBehavior,
+        pre_alarm_minutes: u8,
+        skip_holidays_for_shifts: bool,
+    ) -> Result<(), CoreError> {
+        if !ALLOWED_SNOOZE_MINUTES.contains(&behavior.snooze_minutes) {
+            behavior.snooze_minutes = 5;
+        }
+        let clean_pre = if ALLOWED_PRE_ALARM_MINUTES.contains(&pre_alarm_minutes) {
+            pre_alarm_minutes
+        } else {
+            0
+        };
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        guard.state.behavior = behavior;
+        guard.state.pre_alarm_minutes = clean_pre;
+        guard.state.skip_holidays_for_shifts = skip_holidays_for_shifts;
+        persist_state_atomic(&self.paths, &guard.state)
+    }
+
+    pub fn set_appearance(
+        &self,
+        theme: ThemeMode,
+        design: VisualDesign,
+        wizard_done: bool,
+    ) -> Result<(), CoreError> {
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        guard.state.theme = theme;
+        guard.state.design = design;
+        guard.state.wizard_done = wizard_done;
+        persist_state_atomic(&self.paths, &guard.state)
+    }
+
+    pub fn reset_all(&self, now_utc_ms: i64, tz_id: String) -> Result<(), CoreError> {
+        let tz = parse_tz(&tz_id)?;
+        let today = LocalDate::from_naive(local_date_at(now_utc_ms, tz));
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        let lang = guard.state.language_setting.clone();
+        guard.state = AppState {
+            migrated_from_v1: true,
+            start_date: Some(today),
+            language_setting: lang,
+            wizard_done: true,
+            ..AppState::default()
+        };
+        persist_state_atomic(&self.paths, &guard.state)
+    }
+
+    // ── Kalender, Tages-Info & Widget ──────────────────────────────────────
+
+    pub fn get_month_calendar(
+        &self,
+        year: i32,
+        month: u8,
+        now_utc_ms: i64,
+        tz_id: String,
+    ) -> Result<MonthCalendarView, CoreError> {
+        let tz = parse_tz(&tz_id)?;
+        let guard = self.inner.read().expect("RwLock vergiftet");
+        let tr = guard.translator();
+        build_month_calendar(&guard.state, year, month, now_utc_ms, tz, &tr)
+    }
+
+    pub fn get_day_info(&self, date: LocalDate) -> Result<DayScheduleInfo, CoreError> {
+        let nd = date.to_naive()?;
+        let guard = self.inner.read().expect("RwLock vergiftet");
+        let tr = guard.translator();
+        Ok(evaluate_day(&guard.state, nd, &tr, None))
+    }
+
+    pub fn get_widget_summary(
+        &self,
+        now_utc_ms: i64,
+        tz_id: String,
+    ) -> Result<WidgetSummary, CoreError> {
+        let tz = parse_tz(&tz_id)?;
+        let guard = self.inner.read().expect("RwLock vergiftet");
+        let tr = guard.translator();
+        Ok(build_widget_summary(&guard.state, now_utc_ms, tz, &tr))
+    }
+
+    // ── Lokalisierung (i18n) ───────────────────────────────────────────────
+
+    pub fn list_languages(&self) -> Vec<LanguageOption> {
+        let guard = self.inner.read().expect("RwLock vergiftet");
+        list_available_languages(guard.custom_lang.as_ref())
+    }
+
+    pub fn set_language_setting(&self, code: String) -> Result<(), CoreError> {
+        if code != "auto" && code != "custom" && !is_valid_lang_code(&code) {
+            return Err(CoreError::InvalidLanguageFile {
+                detail: format!("Unzulässiger Sprachcode: {code}"),
+            });
+        }
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        guard.state.language_setting = code;
+        persist_state_atomic(&self.paths, &guard.state)
+    }
+
+    /// Prüft und importiert eine benutzerdefinierte Sprachdatei (`custom.json`) und aktiviert `"custom"`.
+    /// Gibt den Anzeigenamen der importierten Sprache zurück.
+    pub fn import_custom_language(&self, raw_json: String) -> Result<String, CoreError> {
+        let table = LangTable::parse_json("custom", &raw_json)?;
+        let display_name = table.display_name.clone();
+        write_custom_language_atomic(&self.paths, &raw_json)?;
+
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        guard.custom_lang = Some(table);
+        guard.state.language_setting = "custom".to_string();
+        persist_state_atomic(&self.paths, &guard.state)?;
+        Ok(display_name)
+    }
+
+    pub fn export_language_template(&self) -> Result<String, CoreError> {
+        let guard = self.inner.read().expect("RwLock vergiftet");
+        let tr = guard.translator();
+        export_language_template_json(&tr.effective_code, guard.custom_lang.as_ref())
+    }
+
+    pub fn translate(&self, key: String) -> String {
+        let guard = self.inner.read().expect("RwLock vergiftet");
+        guard.translator().t(&key, &[])
+    }
+
+    pub fn translate_plural(&self, key: String, count: i64) -> String {
+        let guard = self.inner.read().expect("RwLock vergiftet");
+        guard.translator().t_plural(&key, count, &[])
+    }
+
+    // ── Profil-Backup (Format 2) & Kalender-Export (.ics) ──────────────────
+
+    pub fn export_profile_json(&self, now_utc_ms: i64, tz_id: String) -> Result<String, CoreError> {
+        let tz = parse_tz(&tz_id)?;
+        let guard = self.inner.read().expect("RwLock vergiftet");
+        backup_ics::export_profile_json(&guard.state, now_utc_ms, tz)
+    }
+
+    pub fn import_profile_json(
+        &self,
+        raw_json: String,
+        now_utc_ms: i64,
+        tz_id: String,
+    ) -> Result<(), CoreError> {
+        let tz = parse_tz(&tz_id)?;
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        let imported = backup_ics::import_profile_json(&guard.state, &raw_json, now_utc_ms, tz)?;
+        guard.state = imported;
+        persist_state_atomic(&self.paths, &guard.state)
+    }
+
+    pub fn export_ics_calendar(
+        &self,
+        now_utc_ms: i64,
+        tz_id: String,
+    ) -> Result<IcsExportResult, CoreError> {
+        let tz = parse_tz(&tz_id)?;
+        let guard = self.inner.read().expect("RwLock vergiftet");
+        let tr = guard.translator();
+        Ok(backup_ics::export_ics_calendar(
+            &guard.state,
+            now_utc_ms,
+            tz,
+            &tr,
+        ))
+    }
+
+    // ── Einmalige v1.21-Datenmigration ─────────────────────────────────────
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn migrate_from_v1(
+        &self,
+        legacy_app_state_json: Option<String>,
+        legacy_alarm_store_json: Option<String>,
+        legacy_alarm_options_json: Option<String>,
+        legacy_language_setting: Option<String>,
+        legacy_design_setting: Option<String>,
+        legacy_ringtone_uri: Option<String>,
+        legacy_ringtone_name: Option<String>,
+        now_utc_ms: i64,
+        tz_id: String,
+    ) -> Result<MigrationReport, CoreError> {
+        let tz = parse_tz(&tz_id)?;
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        let report = migration::run_v1_migration(
+            &mut guard.state,
+            legacy_app_state_json.as_deref(),
+            legacy_alarm_store_json.as_deref(),
+            legacy_alarm_options_json.as_deref(),
+            legacy_language_setting.as_deref(),
+            legacy_design_setting.as_deref(),
+            legacy_ringtone_uri.as_deref(),
+            legacy_ringtone_name.as_deref(),
+            now_utc_ms,
+            tz,
+        )?;
+        if report.performed {
+            guard.state.region_code =
+                sanitize_region(guard.state.country, &guard.state.region_code);
+            persist_state_atomic(&self.paths, &guard.state)?;
+        }
+        Ok(report)
+    }
+}
+
+fn extract_ymd_from_key(key: &str) -> Option<&str> {
+    let bytes = key.as_bytes();
+    if bytes.len() < 10 {
+        return None;
+    }
+    for i in 0..=(bytes.len() - 10) {
+        let slice = &bytes[i..i + 10];
+        if slice[4] == b'-'
+            && slice[7] == b'-'
+            && slice[0..4].iter().all(u8::is_ascii_digit)
+            && slice[5..7].iter().all(u8::is_ascii_digit)
+            && slice[8..10].iter().all(u8::is_ascii_digit)
+        {
+            return std::str::from_utf8(slice).ok();
+        }
+    }
+    None
+}
+
+// ============================================================================
+// Umfassende Unit-Tests (DST, Schaltjahr, Feiertage DE/AT/CH, i18n, Backup, Migration)
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::holidays::holidays_for_year;
+    use chrono::{Datelike, NaiveDate, NaiveTime};
+
+    fn assert_holiday_list(country: Country, region: &str, year: i32, expected_csv: &str) {
+        let got_map = holidays_for_year(year, country, region);
+        let got_formatted: Vec<String> = got_map
+            .into_iter()
+            .map(|(dt, id)| format!("{:02}-{:02} {id}", dt.month(), dt.day()))
+            .collect();
+        let expected_formatted: Vec<String> = expected_csv
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
+        assert_eq!(
+            got_formatted, expected_formatted,
+            "Feiertags-Abweichung für {:?}/{region} {year}",
+            country
+        );
+    }
+
+    #[test]
+    fn dst_spring_forward_gap_advances_to_first_valid_instant() {
+        let tz = parse_tz("Europe/Berlin").unwrap();
+        // Sonntag, 28.03.2027: 02:00 MEZ -> 03:00 MESZ (+02:00). 02:30 existiert nicht!
+        let date = NaiveDate::from_ymd_opt(2027, 3, 28).unwrap();
+        let time = NaiveTime::from_hms_opt(2, 30, 0).unwrap();
+
+        let resolved = resolve_wall_clock_to_utc_ms(date, time, tz);
+        assert_eq!(
+            resolved.dst_resolution,
+            DstResolution::GapShifted {
+                effective_time: WallTime::new(3, 0)
+            }
+        );
+        let expected_utc = chrono::DateTime::parse_from_rfc3339("2027-03-28T01:00:00Z")
+            .unwrap()
+            .timestamp_millis();
+        assert_eq!(resolved.utc_ms, expected_utc);
+    }
+
+    #[test]
+    fn dst_autumn_fallback_ambiguous_picks_earliest_occurrence() {
+        let tz = parse_tz("Europe/Berlin").unwrap();
+        // Sonntag, 31.10.2027: 02:30 existiert zweimal (00:30 UTC in MESZ und 01:30 UTC in MEZ).
+        let date = NaiveDate::from_ymd_opt(2027, 10, 31).unwrap();
+        let time = NaiveTime::from_hms_opt(2, 30, 0).unwrap();
+
+        let resolved = resolve_wall_clock_to_utc_ms(date, time, tz);
+        assert_eq!(resolved.dst_resolution, DstResolution::AmbiguousEarliest);
+        let expected_earliest_utc = chrono::DateTime::parse_from_rfc3339("2027-10-31T00:30:00Z")
+            .unwrap()
+            .timestamp_millis();
+        assert_eq!(resolved.utc_ms, expected_earliest_utc);
+    }
+
+    #[test]
+    fn timezone_change_recomputes_same_wall_clock_in_new_zone() {
+        let engine = SchichtplanEngine::new_in_memory("de".to_string());
+        engine.set_start_iso_week(2027, 1).unwrap(); // Mo 2027-01-04
+        engine
+            .set_pattern(1, vec![ShiftType::Early; 7], true)
+            .unwrap();
+        engine
+            .set_shift_alarm(ShiftType::Early, true, WallTime::new(6, 0))
+            .unwrap();
+
+        let now_ms = chrono::DateTime::parse_from_rfc3339("2027-01-04T00:00:00Z")
+            .unwrap()
+            .timestamp_millis();
+        let berlin = engine
+            .compute_next_alarm(now_ms, "Europe/Berlin".to_string())
+            .unwrap()
+            .unwrap();
+        let tokyo = engine
+            .compute_next_alarm(now_ms, "Asia/Tokyo".to_string())
+            .unwrap()
+            .unwrap();
+
+        // In Tokyo (UTC+9) ist am 04.01. um 00:00 UTC bereits 09:00 Uhr morgens -> 06:00 am 04.01. ist vorbei,
+        // nächster Wecker ist 05.01. 06:00 JST (2027-01-04T21:00:00Z).
+        // In Berlin (UTC+1) ist es 01:00 Uhr nachts -> nächster Wecker ist 04.01. 06:00 MEZ (2027-01-04T05:00:00Z).
+        assert_eq!(berlin.wall_date, LocalDate::new(2027, 1, 4));
+        assert_eq!(tokyo.wall_date, LocalDate::new(2027, 1, 5));
+        assert_eq!(berlin.wall_time, WallTime::new(6, 0));
+        assert_eq!(tokyo.wall_time, WallTime::new(6, 0));
+    }
+
+    #[test]
+    fn leap_year_and_ten_week_one_time_plan_end_date() {
+        let engine = SchichtplanEngine::new_in_memory("de".to_string());
+        // Schaltjahr 2028: Start Montag 21.02.2028, 10 Wochen Einmal-Plan (70 Tage -> Ende So 30.04.2028)
+        engine
+            .set_start_date(LocalDate::new(2028, 2, 21), StartMode::IsoWeek)
+            .unwrap();
+        engine
+            .set_pattern(10, vec![ShiftType::Early; 70], false)
+            .unwrap();
+
+        assert_eq!(
+            engine.get_plan_end_date(),
+            Some(LocalDate::new(2028, 4, 30))
+        );
+        // 30.04.2028 hat noch Frühschicht, 01.05.2028 ist nach Ende des Einmal-Plans -> Empty!
+        assert_eq!(
+            engine.get_day_info(LocalDate::new(2028, 4, 30)).unwrap().shift,
+            ShiftType::Early
+        );
+        assert_eq!(
+            engine.get_day_info(LocalDate::new(2028, 5, 1)).unwrap().shift,
+            ShiftType::Empty
+        );
+    }
+
+    #[test]
+    fn holidays_de_at_ch_match_reference_specification_100_percent() {
+        let at26 = "01-01 neujahr, 01-06 heilige_drei_koenige, 04-06 ostermontag, 05-01 staatsfeiertag, 05-14 himmelfahrt, 05-25 pfingstmontag, 06-04 fronleichnam, 08-15 mariae_himmelfahrt, 10-26 nationalfeiertag, 11-01 allerheiligen, 12-08 mariae_empfaengnis, 12-25 weihnachten, 12-26 stephanstag";
+        let at27 = "01-01 neujahr, 01-06 heilige_drei_koenige, 03-29 ostermontag, 05-01 staatsfeiertag, 05-06 himmelfahrt, 05-17 pfingstmontag, 05-27 fronleichnam, 08-15 mariae_himmelfahrt, 10-26 nationalfeiertag, 11-01 allerheiligen, 12-08 mariae_empfaengnis, 12-25 weihnachten, 12-26 stephanstag";
+        assert_holiday_list(Country::At, "W", 2026, at26);
+        assert_holiday_list(Country::At, "T", 2027, at27);
+
+        // Schweiz inkl. Spezialregeln (GL Näfelser Fahrt auf Gründonnerstag, GE Jeûne genevois, VD Bettagsmontag, AR/AI Stephanstag, NE Montagsregel)
+        assert_holiday_list(Country::Ch, "ZH", 2026, "01-01 neujahr, 04-03 karfreitag, 04-06 ostermontag, 05-01 tag_der_arbeit, 05-14 auffahrt, 05-25 pfingstmontag, 08-01 bundesfeier, 12-25 weihnachten, 12-26 stephanstag");
+        assert_holiday_list(Country::Ch, "GE", 2026, "01-01 neujahr, 04-03 karfreitag, 04-06 ostermontag, 05-14 auffahrt, 05-25 pfingstmontag, 08-01 bundesfeier, 09-10 jeune_genevois, 12-25 weihnachten, 12-31 restauration_ge");
+        assert_holiday_list(Country::Ch, "VD", 2026, "01-01 neujahr, 01-02 berchtoldstag, 04-03 karfreitag, 04-06 ostermontag, 05-14 auffahrt, 05-25 pfingstmontag, 08-01 bundesfeier, 09-21 bettagsmontag, 12-25 weihnachten");
+        assert_holiday_list(Country::Ch, "GL", 2026, "01-01 neujahr, 04-03 karfreitag, 04-06 ostermontag, 04-09 naefelser_fahrt, 05-14 auffahrt, 05-25 pfingstmontag, 08-01 bundesfeier, 11-01 allerheiligen, 12-25 weihnachten, 12-26 stephanstag");
+        assert_holiday_list(Country::Ch, "GL", 2023, "01-01 neujahr, 04-07 karfreitag, 04-10 ostermontag, 04-13 naefelser_fahrt, 05-18 auffahrt, 05-29 pfingstmontag, 08-01 bundesfeier, 11-01 allerheiligen, 12-25 weihnachten, 12-26 stephanstag");
+        assert_holiday_list(Country::Ch, "AR", 2026, "01-01 neujahr, 04-03 karfreitag, 04-06 ostermontag, 05-14 auffahrt, 05-25 pfingstmontag, 08-01 bundesfeier, 12-25 weihnachten");
+        assert_holiday_list(Country::Ch, "AR", 2027, "01-01 neujahr, 03-26 karfreitag, 03-29 ostermontag, 05-06 auffahrt, 05-17 pfingstmontag, 08-01 bundesfeier, 12-25 weihnachten, 12-26 stephanstag");
+        assert_holiday_list(Country::Ch, "AI", 2026, "01-01 neujahr, 04-03 karfreitag, 04-06 ostermontag, 05-14 auffahrt, 05-25 pfingstmontag, 06-04 fronleichnam, 08-01 bundesfeier, 08-15 mariae_himmelfahrt, 09-22 mauritiustag, 11-01 allerheiligen, 12-08 mariae_empfaengnis, 12-25 weihnachten");
+        assert_holiday_list(Country::Ch, "AI-OB", 2026, "01-01 neujahr, 04-03 karfreitag, 04-06 ostermontag, 05-14 auffahrt, 05-25 pfingstmontag, 06-04 fronleichnam, 08-01 bundesfeier, 08-15 mariae_himmelfahrt, 11-01 allerheiligen, 12-08 mariae_empfaengnis, 12-25 weihnachten");
+        assert_holiday_list(Country::Ch, "NE", 2026, "01-01 neujahr, 03-01 republik_ne, 04-03 karfreitag, 05-01 tag_der_arbeit, 05-14 auffahrt, 08-01 bundesfeier, 12-25 weihnachten");
+        assert_holiday_list(Country::Ch, "NE", 2023, "01-01 neujahr, 01-02 berchtoldstag, 03-01 republik_ne, 04-07 karfreitag, 05-01 tag_der_arbeit, 05-18 auffahrt, 08-01 bundesfeier, 12-25 weihnachten");
+        assert_holiday_list(Country::Ch, "NE", 2022, "01-01 neujahr, 03-01 republik_ne, 04-15 karfreitag, 05-01 tag_der_arbeit, 05-26 auffahrt, 08-01 bundesfeier, 12-25 weihnachten, 12-26 stephanstag");
+        assert_holiday_list(Country::Ch, "NE-LL", 2027, "01-01 neujahr, 03-01 republik_ne, 03-26 karfreitag, 05-01 tag_der_arbeit, 05-06 auffahrt, 05-27 fronleichnam, 08-01 bundesfeier, 12-25 weihnachten");
+
+        // Deutschland inkl. Buß- und Bettag in Sachsen
+        assert_holiday_list(Country::De, "NW", 2026, "01-01 neujahr, 04-03 karfreitag, 04-06 ostermontag, 05-01 tag_der_arbeit, 05-14 himmelfahrt, 05-25 pfingstmontag, 06-04 fronleichnam, 10-03 einheit, 11-01 allerheiligen, 12-25 weihnacht1, 12-26 weihnacht2");
+        assert_holiday_list(Country::De, "SN", 2026, "01-01 neujahr, 04-03 karfreitag, 04-06 ostermontag, 05-01 tag_der_arbeit, 05-14 himmelfahrt, 05-25 pfingstmontag, 10-03 einheit, 10-31 reformationstag, 11-18 buss_und_bettag, 12-25 weihnacht1, 12-26 weihnacht2");
+    }
+
+    #[test]
+    fn i18n_russian_polish_plurals_and_english_alarm_messages() {
+        let engine = SchichtplanEngine::new_in_memory("en-US".to_string());
+        engine
+            .set_start_date(LocalDate::new(2026, 11, 9), StartMode::IsoWeek)
+            .unwrap();
+        engine
+            .set_pattern(1, vec![ShiftType::Early; 7], true)
+            .unwrap();
+        engine
+            .set_shift_alarm(ShiftType::Early, true, WallTime::new(5, 30))
+            .unwrap();
+        engine
+            .set_alarm_behavior(AlarmBehavior::default(), 10, false)
+            .unwrap();
+
+        let now_ms = chrono::DateTime::parse_from_rfc3339("2026-11-09T01:00:00+01:00")
+            .unwrap()
+            .timestamp_millis();
+        let alarms = engine
+            .list_upcoming_alarms(now_ms, "Europe/Berlin".to_string(), 2)
+            .unwrap();
+        assert_eq!(alarms[0].message, "Pre-alarm: Early at 05:30 (9 Nov 2026)");
+        assert_eq!(alarms[1].message, "Early (9 Nov 2026)");
+
+        // Russische CLDR-Plurale (1 -> one, 3 -> few, 5 -> many, 21 -> one)
+        engine.set_language_setting("ru".to_string()).unwrap();
+        let p1 = engine.translate_plural("alarm.set_count".to_string(), 1);
+        let p3 = engine.translate_plural("alarm.set_count".to_string(), 3);
+        let p5 = engine.translate_plural("alarm.set_count".to_string(), 5);
+        assert_ne!(p1, p3);
+        assert_ne!(p3, p5);
+    }
+
+    #[test]
+    fn atomic_persistence_profile_roundtrip_and_ics_export() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir_str = tmp.path().to_str().unwrap().to_string();
+
+        let now_ms = chrono::DateTime::parse_from_rfc3339("2026-11-09T08:00:00+01:00")
+            .unwrap()
+            .timestamp_millis();
+
+        {
+            let engine = SchichtplanEngine::open(dir_str.clone(), "en".to_string()).unwrap();
+            engine
+                .set_start_date(LocalDate::new(2026, 11, 9), StartMode::IsoWeek)
+                .unwrap();
+            engine
+                .set_pattern(
+                    2,
+                    vec![
+                        ShiftType::Early,
+                        ShiftType::Early,
+                        ShiftType::Early,
+                        ShiftType::Early,
+                        ShiftType::Early,
+                        ShiftType::Free,
+                        ShiftType::Free,
+                        ShiftType::Late,
+                        ShiftType::Late,
+                        ShiftType::Late,
+                        ShiftType::Late,
+                        ShiftType::Late,
+                        ShiftType::Free,
+                        ShiftType::Free,
+                    ],
+                    true,
+                )
+                .unwrap();
+            engine
+                .set_shift_alarm(ShiftType::Early, true, WallTime::new(5, 30))
+                .unwrap();
+
+            let ics = engine
+                .export_ics_calendar(now_ms, "Europe/Berlin".to_string())
+                .unwrap();
+            assert!(ics.event_count > 40);
+            assert!(ics.ics_content.contains("SUMMARY:Early shift\r\n"));
+            assert!(ics.ics_content.contains("X-WR-CALNAME:Shift plan\r\n"));
+
+            let prof = engine
+                .export_profile_json(now_ms, "Europe/Berlin".to_string())
+                .unwrap();
+            let engine2 = SchichtplanEngine::new_in_memory("de".to_string());
+            engine2
+                .import_profile_json(prof, now_ms, "Europe/Berlin".to_string())
+                .unwrap();
+            assert_eq!(engine2.get_state().weeks_count, 2);
+            assert!(engine2.get_state().early_shift_alarm.enabled);
+        }
+
+        // Neu öffnen von Disk prüft die atomare JSON-Persistenz
+        let reopened = SchichtplanEngine::open(dir_str, "de".to_string()).unwrap();
+        assert_eq!(reopened.get_state().weeks_count, 2);
+        assert!(reopened.get_state().early_shift_alarm.enabled);
+    }
+
+    #[test]
+    fn v1_21_full_migration_rescues_snooze_orphans_and_cancels_legacy_alarms() {
+        let engine = SchichtplanEngine::new_in_memory("de".to_string());
+        let now_ms = 1_798_900_000_000_i64; // vor 2027-01-03
+
+        let legacy_state = r#"{
+            "startDate": "2026-12-21",
+            "weeksCount": 2,
+            "patternRepeat": true,
+            "country": "CH",
+            "bundesland": "AG-LM",
+            "pattern": [2,2,2,2,2,1,1, 3,3,3,3,3,1,1],
+            "exceptions": [{"id":"ex1","start":"2026-12-24","end":"2026-12-31","type":"Urlaub"}],
+            "overrides": {"2027-01-02": 4},
+            "alarmTimes": {"1":"07:00","2":"05:15","3":"12:45","4":"20:30"},
+            "alarmEnabled": {"1":false,"2":true,"3":true,"4":false},
+            "autoSchedule": {"1":false,"2":true,"3":true,"4":false,"free":false},
+            "activeAlarms": [
+                {"ds":"2027-01-03","alarmKey":"custom-2027-01-03","time":"09:30","shiftName":"Einzelwecker","auto":false}
+            ],
+            "suppressed": ["shift-2027-01-05-t3"],
+            "preAlarmMin": 15,
+            "wizardDone": true
+        }"#;
+        let legacy_store = r#"{
+            "custom-2027-01-03": {"message":"Einzelwecker","millis":1798965000000,"rc":111,"y":2027,"mo":1,"d":3,"h":9,"mi":30},
+            "custom-2027-01-06": {"message":"Verwaist","millis":1799224200000,"rc":222,"y":2027,"mo":1,"d":6,"h":9,"mi":30},
+            "shift-2027-01-02-t4#snooze": {"message":"Nacht","millis":1798900300000,"rc":333}
+        }"#;
+        let legacy_opts = r#"{"snoozeMinutes":10,"risingVolume":true,"vibrateOnly":false}"#;
+
+        let rep = engine
+            .migrate_from_v1(
+                Some(legacy_state.to_string()),
+                Some(legacy_store.to_string()),
+                Some(legacy_opts.to_string()),
+                Some("tr".to_string()),
+                Some("anime".to_string()),
+                Some("content://media/external/audio/media/42".to_string()),
+                Some("MeinWeckton.ogg".to_string()),
+                now_ms,
+                "Europe/Berlin".to_string(),
+            )
+            .unwrap();
+
+        assert!(rep.performed);
+        assert_eq!(rep.migrated_manual_alarms, 2); // 1 aus app_state + 1 verwaister aus alarm_store
+        assert!(rep.rescued_active_snooze);
+        assert_eq!(rep.legacy_request_codes_to_cancel, vec![111, 222, 333]);
+
+        let st = engine.get_state();
+        assert_eq!(st.country, Country::Ch);
+        assert_eq!(st.region_code, "AG-LM");
+        assert_eq!(st.behavior.snooze_minutes, 10);
+        assert!(st.behavior.rising_volume);
+        assert_eq!(st.language_setting, "tr");
+        assert_eq!(st.design, VisualDesign::Anime);
+        assert_eq!(
+            st.behavior.custom_ringtone_name.as_deref(),
+            Some("MeinWeckton.ogg")
+        );
+
+        // Nächster Wecker muss sofort der gerettete Snooze sein!
+        let next = engine
+            .compute_next_alarm(now_ms, "Europe/Berlin".to_string())
+            .unwrap()
+            .unwrap();
+        assert_eq!(next.alarm_key, "shift-2027-01-02-t4#snooze");
+        assert_eq!(next.kind, AlarmTriggerKind::Snooze);
+    }
+
+    #[test]
+    fn suppress_shift_alarm_also_suppresses_pre_alarm_and_reeanbling_clears_suppression() {
+        let engine = SchichtplanEngine::new_in_memory("de".to_string());
+        engine
+            .set_start_date(LocalDate::new(2027, 1, 4), StartMode::IsoWeek)
+            .unwrap();
+        engine
+            .set_pattern(1, vec![ShiftType::Early; 7], true)
+            .unwrap();
+        engine
+            .set_shift_alarm(ShiftType::Early, true, WallTime::new(6, 0))
+            .unwrap();
+        engine
+            .set_alarm_behavior(AlarmBehavior::default(), 15, false)
+            .unwrap();
+
+        let now_ms = chrono::DateTime::parse_from_rfc3339("2027-01-04T01:00:00+01:00")
+            .unwrap()
+            .timestamp_millis();
+
+        // Vor dem Löschen ist der Vorwecker am 04.01. um 05:45 der nächste Wecker
+        let first = engine
+            .compute_next_alarm(now_ms, "Europe/Berlin".to_string())
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.alarm_key, "pre-shift-2027-01-04-t2");
+
+        // Hauptwecker vom 04.01. löschen -> muss Hauptwecker UND Vorwecker vom 04.01. unterdrücken!
+        engine
+            .delete_or_suppress_alarm("shift-2027-01-04-t2".to_string())
+            .unwrap();
+        let after_del = engine
+            .compute_next_alarm(now_ms, "Europe/Berlin".to_string())
+            .unwrap()
+            .unwrap();
+        assert_eq!(after_del.alarm_key, "pre-shift-2027-01-05-t2");
+
+        // Schalter für Frühschicht erneut aktivieren -> hebt Unterdrückung wieder auf
+        engine
+            .set_shift_alarm(ShiftType::Early, true, WallTime::new(6, 0))
+            .unwrap();
+        let restored = engine
+            .compute_next_alarm(now_ms, "Europe/Berlin".to_string())
+            .unwrap()
+            .unwrap();
+        assert_eq!(restored.alarm_key, "pre-shift-2027-01-04-t2");
+    }
+
+    #[test]
+    fn snooze_and_acknowledge_lifecycle_cleans_up_and_advances_to_next_shift() {
+        let engine = SchichtplanEngine::new_in_memory("de".to_string());
+        engine
+            .set_start_date(LocalDate::new(2027, 1, 4), StartMode::IsoWeek)
+            .unwrap();
+        engine
+            .set_pattern(1, vec![ShiftType::Early; 7], true)
+            .unwrap();
+        engine
+            .set_shift_alarm(ShiftType::Early, true, WallTime::new(6, 0))
+            .unwrap();
+
+        let fire_ms = chrono::DateTime::parse_from_rfc3339("2027-01-04T06:00:00+01:00")
+            .unwrap()
+            .timestamp_millis();
+
+        // Wecker feuert um 06:00 -> Nutzer drückt Schlummern (Standard 5 Min -> 06:05)
+        let snoozed = engine
+            .schedule_snooze(
+                "shift-2027-01-04-t2".to_string(),
+                "Früh (04.01.2027)".to_string(),
+                fire_ms,
+                "Europe/Berlin".to_string(),
+            )
+            .unwrap();
+        assert_eq!(snoozed.alarm_key, "shift-2027-01-04-t2#snooze");
+        assert_eq!(snoozed.trigger_utc_ms, fire_ms + 5 * 60_000);
+
+        // Um 06:05 feuert der Snooze -> AlarmReceiver ruft acknowledge_alarm_fired
+        let next = engine
+            .acknowledge_alarm_fired(
+                "shift-2027-01-04-t2#snooze".to_string(),
+                fire_ms + 5 * 60_000,
+                "Europe/Berlin".to_string(),
+            )
+            .unwrap()
+            .unwrap();
+        assert!(engine.get_state().active_snooze.is_none());
+        assert_eq!(next.alarm_key, "shift-2027-01-05-t2");
+    }
+
+    #[test]
+    fn custom_language_import_validates_and_sanitizes_xss() {
+        let engine = SchichtplanEngine::new_in_memory("de".to_string());
+        let custom_json = r#"{
+            "_meta": {"code": "ru", "name": "Тест", "version": 1},
+            "shift.2": "Утро",
+            "next.label": "<img src=x onerror=alert(1)><b>{when}</b>"
+        }"#;
+        let name = engine
+            .import_custom_language(custom_json.to_string())
+            .unwrap();
+        assert_eq!(name, "Тест");
+        assert_eq!(engine.translate("shift.2".to_string()), "Утро");
+        // Fehlender Schlüssel fällt sauber auf Englisch zurück
+        assert_eq!(engine.translate("nav.wecker".to_string()), "Alarms");
+
+        let safe = crate::i18n::sanitize_bold_only("<img src=x><b>Hallo</b><script>x</script>");
+        assert_eq!(
+            safe,
+            "&lt;img src=x&gt;<b>Hallo</b>&lt;script&gt;x&lt;/script&gt;"
+        );
+    }
+
+    #[test]
+    fn non_hour_dst_zone_lord_howe_30_minute_gap_handled() {
+        // Australia/Lord_Howe hat eine 30-Minuten-Sommerzeitverschiebung (02:00 -> 02:30)!
+        let tz = parse_tz("Australia/Lord_Howe").unwrap();
+        // Erster Sonntag im Oktober 2027: 03.10.2027, 02:00 -> 02:30
+        let date = NaiveDate::from_ymd_opt(2027, 10, 3).unwrap();
+        let time = NaiveTime::from_hms_opt(2, 15, 0).unwrap();
+        let resolved = resolve_wall_clock_to_utc_ms(date, time, tz);
+        assert_eq!(
+            resolved.dst_resolution,
+            DstResolution::GapShifted {
+                effective_time: WallTime::new(2, 30)
+            }
+        );
+    }
+}

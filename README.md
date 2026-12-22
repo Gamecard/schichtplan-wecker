@@ -1,88 +1,121 @@
 # Schichtwecker
 
-Eine Android-App zur Verwaltung von Schichtplänen mit Wecker-Funktion.
+Eine extrem schlanke, zuverlässige Android-App zur Verwaltung von Schichtplänen mit Wecker-Funktion – aufgebaut auf einem **Rust-Core** mit typsicherer **Mozilla-UniFFI**-Brücke und einer nativen **Kotlin-XML-Oberfläche** (ohne WebView, ohne JavaScript-Stack, ohne Hintergrunddienste).
 
 ## Funktionen
 
-- **Geführte Einrichtung** – Beim ersten Start in vier Schritten fertig: Startwoche, Rhythmus (mit Vorlagen wie Früh/Spät im Wochenwechsel), Weckzeiten, Bundesland – danach sind alle Wecker gestellt; jederzeit erneut über „Einrichtung starten“
-- **Schichtkalender** – Monatsansicht mit Kalenderwochen, Feiertagen und Schichtfarben (Frei, Früh, Spät, Nacht)
-- **Wochenrhythmus** – Flexibles Schichtmuster mit 1–10 Wochen Rhythmus; Woche 1 wird als Kalenderwoche gewählt (alternativ per Datum, dann wird die KW angezeigt); schnelle Eingabe: Schicht in der Legende antippen, dann Tage antippen oder seitlich über mehrere Tage wischen (senkrechtes Wischen scrollt weiter die Seite); einen Tag gedrückt halten und ziehen überträgt seine Schicht auf weitere Tage; Schalter „Rhythmus wiederholen“ – ausgeschaltet gilt der Plan nur einmal
-- **Wecker pro Schicht** – Uhrzeit je Schichtart und EIN Schalter „automatisch wecken“: stellt die Wecker für alle passenden Tage der nächsten 12 Monate und hält sie aktuell (Muster, Ausnahmen, Tausch, Weckzeit, Feiertage)
-- **Einzelwecker** – für genau einen Tag direkt aus dem Kalender stellbar; bleibt, bis man ihn löscht
-- **Wecker für unbelegte Tage** – Wecker für Tage ohne Eintrag im Rhythmus mit wählbaren Wochentagen (gleicher Schalter)
-- **Ausnahmen** – Urlaub, Krank oder Schulung für einzelne Tage oder Zeiträume
-- **Schichttausch** – Schicht an einem einzelnen Tag ändern (Tag im Kalender antippen); Wecker passen sich an
-- **Nächster Wecker** – über dem Kalender auf einen Blick
-- **Weck-Verhalten** – Schlummerzeit (3–20 Min), Vorwecker, langsam ansteigende Lautstärke, nur Vibration
-- **Widget** – heutige/morgige Schicht und nächster Wecker auf dem Startbildschirm
-- **Profil sichern/laden** – Plan und Einstellungen als Datei (z. B. für ein neues Handy)
-- **Kalender-Export** – Schichten der nächsten 12 Monate als .ics-Datei (z. B. für den Google-Kalender)
-- **Feiertage** – Automatische Anzeige für Deutschland (16 Bundesländer), Österreich (9 Bundesländer) und die Schweiz (26 Kantone, Teilgebiete bei innerkantonal verschiedenen Feiertagen)
-- **Dark Mode** – Unterstützung für helles und dunkles Design
-- **Eigener Klingelton** – Alarmton aus den eigenen Dateien wählbar
+- **Geführte Einrichtung** – Beim ersten Start in vier Schritten fertig: Startwoche, Rhythmus (mit Vorlagen wie Früh/Spät im Wochenwechsel), Weckzeiten, Land/Region – danach ist der Wecker scharf; jederzeit erneut über „Einrichtung starten“ aufrufbar
+- **Schichtkalender** – Monatsansicht mit ISO-Kalenderwochen, Feiertagen, Ausnahmen und Schichtfarben (Frei, Früh, Spät, Nacht)
+- **Wochenrhythmus (1–10 Wochen)** – Woche 1 per Kalenderwoche oder Datum wählbar; schnelle Eingabe über Pinsel-Legende + Antippen, waagerechtes Wischen oder Gedrückthalten & Ziehen; Schalter „Rhythmus wiederholen“ (ausgeschaltet gilt der Plan einmalig)
+- **Wecker pro Schicht** – Uhrzeit je Schichtart und ein Schalter „automatisch wecken“: hält den nächsten Wecker für die kommenden 12 Monate automatisch aktuell (Rhythmus, Ausnahmen, Schichttausch, Weckzeit, Feiertage)
+- **Einzelwecker** – Für genau einen Tag direkt aus dem Tages-Dialog im Kalender stellbar
+- **Wecker für unbelegte Tage** – Eigene Weckzeit mit frei wählbaren Wochentagen für Tage ohne Schichteintrag
+- **Ausnahmen & Urlaub** – Urlaub, Krank oder Schulung für einzelne Tage oder Zeiträume
+- **Schichttausch** – Schicht an einem einzelnen Tag ändern (Tag im Kalender antippen); Wecker passen sich sofort an
+- **Weck-Verhalten** – Schlummerzeit (3–20 Min), Vorwecker (5–60 Min), langsam ansteigende Lautstärke, nur Vibration, eigener Klingelton
+- **Zuverlässigkeits-Check** – Versionsabhängige 1-Tap-Prüfung und Direktlinks zu den Android-Systemeinstellungen (Exakte Wecker, Benachrichtigungen, Vollbild-Anzeige auf dem Sperrbildschirm, Akku-Einstellungen)
+- **Startbildschirm-Widget** – Heutige und morgige Schicht sowie nächster Wecker auf einen Blick
+- **Profil sichern & laden** – Kompletter Plan und Einstellungen als JSON-Datei (Format 2, kompatibel mit v1.19+)
+- **Kalender-Export** – Schichten und Ausnahmen der nächsten 12 Monate als `.ics`-Datei
+- **Feiertage (DE / AT / CH)** – Automatische Berechnung für Deutschland (16 Bundesländer), Österreich (9 Bundesländer) und die Schweiz (26 Kantone inkl. 35 Teilgebieten)
+- **Mehrsprachig** – Deutsch, Englisch, Türkisch, Russisch, Polnisch sowie Import eigener Sprachdateien (`custom.json`)
+- **Design** – Helles/dunkles Material-3-Design (Edge-to-Edge) sowie verstecktes „Weckerchen“-Anime-Design (Antippen der Versionsnummer)
+- **Nahtloses Upgrade von v1.x** – Einmalige, Direct-Boot-sichere Migration übernimmt bestehende Schichtpläne, Urlaube, Weckzeiten und Einstellungen aus v1.21 verlustfrei und räumt alte v1-PendingIntents restlos auf
 
-## Technologie
+## Architektur & Technologie
 
-- Kotlin + Jetpack Compose (Android-Wrapper)
-- HTML/CSS/JavaScript (App-Logik in WebView)
-- AlarmManager mit `setAlarmClock()` für zuverlässige Wecker (Berechtigung `USE_EXACT_ALARM`, wird Wecker-Apps automatisch erteilt)
-- Weckton im Foreground-Service (`AlarmService`) – klingelt weiter, auch wenn der Bildschirm ausgeschaltet wird
-- Wecker werden nativ gespeichert (`AlarmStore`) und nach Neustart, App-Update und Zeitzonenwechsel neu eingeplant (`BootReceiver`)
-- LocalStorage für persistente Datenspeicherung
+- **Rust Core (`rust-core/`):**
+  - Gesamte Geschäftslogik in Rust (`chrono`, `chrono-tz`, `serde`, `serde_json`): Schichtrhythmus, Ausnahmen, Feiertage (DE/AT/CH), Lokalisierung/Pluralregeln, Profil-Import/-Export, `.ics`-Generator und zustandslose UI-ViewModels.
+  - **Zeitzonen- & Zeitumstellungs-sicher (DST):** Schichten und Weckzeiten werden strikt als lokale Wanduhrzeit (`NaiveDate` / `NaiveTime`) gespeichert und erst für Androids `AlarmManager` über `chrono-tz` in UTC-Millisekunden aufgelöst (`LocalResult::Ambiguous` wählt das frühere Auftreten, `LocalResult::None` rückt auf den ersten gültigen Zeitpunkt nach dem Sprung vor).
+  - **Atomare Direct-Boot-Persistenz:** Zustand liegt als kompaktes `state.json` im gerätegeschützten Speicher (`DeviceProtectedStorageContext`), geschrieben über ` state.json.tmp` → `fsync` → `.bak` → atomares `rename`. Dadurch funktioniert der Wecker nach einem nächtlichen Neustart auch **vor** der ersten PIN-Eingabe (`LOCKED_BOOT_COMPLETED`).
+- **FFI-Brücke (`Mozilla UniFFI 0.33`):**
+  - Typsichere Kotlin-Bindings direkt aus dem Rust-Crate (`#[uniffi::export]`), kein handgeschriebenes JNI, mit `java_8_compatible = true` für volle Abwärtskompatibilität ab Android 8.0.
+- **Thin Native Kotlin Shell (`app/`):**
+  - Klassische Android XML-Views (`ViewBinding` + `RecyclerView`), kein WebView, kein JavaScript, kein Jetpack Compose.
+  - **1-Alarm-Prinzip (`AlarmCoordinator`):** Keine Hintergrundprozesse (~0 % Akku und 0 MB RAM im Standby). Im `AlarmManager` ist zu jedem Zeitpunkt **exakt ein** `setAlarmClock()` registriert; nach Auslösen, Schlummern, Neustart, Update (`MY_PACKAGE_REPLACED`) oder Zeit-/Zeitzonenwechsel wird sofort der nächste fällige Wecker berechnet und gesetzt.
+  - `AlarmService` (Foreground-Service `mediaPlayback`) für Weckton/Vibration und `AlarmActivity` über dem Sperrbildschirm (inkl. Window-Flag-Fallback für Android 8.0).
 
 ## Mindestanforderung
 
-Android 16 (API 36)+
-
-Unterstützt werden nur Android-Versionen, die noch mindestens zwei Jahre offizielle Sicherheitspatches erhalten (Stand Oktober 2026: Android 16 und 17). Mit jeder neuen Android-Version wird geprüft, ob die Mindestversion angehoben wird.
+- **Android 8.0 (API 26)+** (`targetSdk = 36`, `compileSdk = 36.1`)
+- Unterstützte 64-Bit-ABIs: `arm64-v8a` und `x86_64` (16-KB-ELF-Page-Alignment für Android 15/16+)
 
 ## Projektstruktur
 
-```
+```text
 schichtplan-wecker/
-├── app/
+├── Cargo.toml                          # Rust-Workspace
+├── rust-core/                          # Gesamte Geschäftslogik (Rust + UniFFI)
+│   ├── Cargo.toml
+│   ├── uniffi.toml                     # Android- & API-26-kompatible Kotlin-Codegen
 │   └── src/
-│       └── main/
-│           ├── assets/
-│           │   ├── index.html          # Oberfläche (HTML)
-│           │   ├── app.css             # Gestaltung
-│           │   └── app.js              # App-Logik (Plan, Wecker-Abgleich, Profil, Export)
-│           ├── java/de/schichtwecker/app/
-│           │   ├── MainActivity.kt     # WebView-Host + JavaScript-Bridge
-│           │   ├── AlarmScheduler.kt   # Wecker setzen/löschen + AlarmStore (nativer Speicher)
-│           │   ├── AlarmReceiver.kt    # BroadcastReceiver für Wecker → startet AlarmService
-│           │   ├── AlarmService.kt     # Foreground-Service: Ton, Vibration, Benachrichtigung
-│           │   ├── AlarmActivity.kt    # Vollbild-Alarm-Anzeige (nur Oberfläche)
-│           │   ├── AlarmOptions.kt     # Weck-Verhalten (Schlummerzeit, Lautstärke, Vibration)
-│           │   ├── BootReceiver.kt     # Neu-Einplanen nach Neustart/Update/Zeitwechsel
-│           │   └── ShiftWidget.kt      # Startbildschirm-Widget
-│           ├── res/
-│           │   ├── drawable/           # App-Icon, Widget-Hintergrund
-│           │   ├── layout/             # Widget-Layout
-│           │   └── mipmap-*/           # App-Icon in verschiedenen Auflösungen
-│           └── AndroidManifest.xml
-├── tests/                              # Web-Tests (npm test)
-├── .github/workflows/build.yml         # CI: Tests, Lint, Build, Release bei Tag
-├── gradle/
-│   └── libs.versions.toml              # Abhängigkeiten & Versionen
-├── build.gradle.kts
-└── settings.gradle.kts
+│       ├── lib.rs                      # UniFFI-Exports (SchichtplanCore)
+│       ├── model.rs                    # Datenmodell (AppState, Schichten, Regeln)
+│       ├── time_tz.rs                  # DST-sichere Wanduhr-zu-UTC-Auflösung
+│       ├── holidays.rs                 # Feiertagsberechnung DE / AT / CH
+│       ├── schedule.rs                 # Schicht- & Nächster-Wecker-Engine
+│       ├── ui_views.rs                 # Zustandslose ViewModels für Kalender & Tabs
+│       ├── i18n.rs                     # Mehrsprachigkeit & CLDR-Pluralregeln
+│       ├── backup_ics.rs               # Profil-Backup (Format 2) & .ics-Export
+│       ├── storage.rs                  # Atomare JSON-Persistenz + Backup-Fallback
+│       ├── migration.rs                # Verlustfreie v1.x → v2.0 Datenmigration
+│       └── bin/uniffi-bindgen.rs       # Lokaler Kotlin-Bindings-Generator
+├── app/
+│   ├── build.gradle.kts                # Android-Build inkl. Cargo-NDK & UniFFI-Tasks
+│   ├── proguard-rules.pro              # R8-Regeln für JNA & UniFFI
+│   └── src/
+│       ├── main/
+│       │   ├── assets/lang/            # Sprachdateien (de, en, tr, ru, pl)
+│       │   ├── java/de/schichtwecker/app/
+│       │   │   ├── CoreHolder.kt       # Singleton-Zugriff auf Rust-Core & Migration
+│       │   │   ├── LegacyMigrator.kt   # Direct-Boot-sichere v1.21-Migration & Cleanup
+│       │   │   ├── AlarmCoordinator.kt # 1-Alarm-Synchronisation (setAlarmClock)
+│       │   │   ├── AlarmReceiver.kt    # Wecker-Auslöser → startet AlarmService
+│       │   │   ├── AlarmService.kt     # Foreground-Service: Ton, Vibration, Snooze
+│       │   │   ├── AlarmActivity.kt    # Vollbild-Wecker über Sperrbildschirm
+│       │   │   ├── BootReceiver.kt     # Re-Sync bei Boot, Direct Boot, Update, TZ
+│       │   │   ├── Reliability.kt      # Zuverlässigkeits-Prüfung & System-Intents
+│       │   │   ├── ShiftWidget.kt      # Homescreen-Widget + Mitternachts-Refresh
+│       │   │   ├── MainActivity.kt     # Schlanke XML-Hauptoberfläche (3 Tabs)
+│       │   │   ├── OverlayController.kt# Tages-Sheet, Zeitwahl, Wizard, Alle Wecker
+│       │   │   ├── RhythmGridRenderer.kt # Wochenraster inkl. Wisch-/Zieh-Gesten
+│       │   │   ├── AllAlarmsAdapter.kt # RecyclerView-Adapter für Wecker-Vorschau
+│       │   │   └── UiStyles.kt         # Programmatische M3-Shapes & Edge-to-Edge
+│       │   ├── res/                    # Native XML-Layouts, M3-Farben, VectorDrawables
+│       │   └── AndroidManifest.xml
+│       └── test/java/de/schichtwecker/app/
+│           ├── ReliabilityTargetsTest.kt
+│           └── RustCoreFfiTest.kt      # JVM-Integrationstest über echte UniFFI-Brücke
+├── .github/workflows/build.yml         # CI: Rust-Tests, Unit-Tests, Lint, APK/AAB-Release
+└── gradle/libs.versions.toml
 ```
 
-## Tests und automatischer Build
+## Tests und Build
 
-- Web-Tests: `cd tests && npm install && npm test`
-- Android-Lint: `./gradlew lintDebug` (muss fehlerfrei sein)
-- GitHub Actions führt beides bei jedem Push aus und baut eine Debug-APK (Artefakt `app-debug`)
-- Release: `versionCode` und `versionName` in `app/build.gradle.kts` erhöhen, committen und entweder den Tag `v<versionName>` pushen (z. B. `git tag v1.22 && git push origin v1.22`) oder auf GitHub ein neues Release mit Tag `v<versionName>` anlegen. Der Workflow baut die signierte APK (`Schichtwecker-<versionName>.apk`), prüft die Signatur per `apksigner` und legt das GitHub-Release an bzw. hängt die APK an ein bereits bestehendes Release an (ist dort schon eine gleichnamige APK hinterlegt, bleibt sie unangetastet). Dafür sind im Repository die Actions-Secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` und `KEY_PASSWORD` hinterlegt.
+Voraussetzungen lokal:
+- JDK 21
+- Rust-Toolchain (`rustup`) mit den Android-Targets `aarch64-linux-android` und `x86_64-linux-android`
+- Android SDK (`compileSdk 36.1`) + Android NDK (`28.x` oder neuer)
 
-## Installation
+Wichtige Befehle:
 
-1. APK aus `app/build/outputs/apk/debug/app-debug.apk` auf das Gerät übertragen
-2. "Unbekannte Quellen" in den Android-Einstellungen erlauben
-3. APK installieren
+```bash
+# 1. Rust-Core Unit-Tests (inkl. Sommer-/Winterzeit, Schaltjahr, Feiertage, Migration)
+cargo test
 
-## Release bauen
+# 2. Kotlin/UniFFI-JVM-Tests & Android-Lint (Debug + Release-Vital)
+./gradlew testDebugUnitTest lintDebug lintVitalRelease
+
+# 3. Debug-APK bauen (kompiliert Rust-Core für arm64-v8a & x86_64 automatisch mit)
+./gradlew assembleDebug
+
+# 4. Release-APK & Play-Store App-Bundle (AAB) bauen
+./gradlew assembleRelease bundleRelease
+```
+
+GitHub Actions (`.github/workflows/build.yml`) führt bei jedem Push und Pull Request `cargo test --locked`, `testDebugUnitTest`, `lintDebug`, `lintVitalRelease` und `assembleDebug` mit Cargo- und Gradle-Caching aus. Bei einem Versions-Tag `v<versionName>` (z. B. `v2.0.0`) baut und verifiziert der `release`-Job zusätzlich die signierte Release-APK sowie das `.aab`-Bundle und veröffentlicht `Schichtwecker-<versionName>.apk` als GitHub-Release.
+
+## Release-Signierung
 
 Die Release-Signierung liest ihre Werte aus `keystore.properties` im Repo-Root (nicht eingecheckt):
 
@@ -93,22 +126,7 @@ keyAlias=release
 keyPassword=...
 ```
 
-Neuen Keystore erzeugen:
-
-```bash
-keytool -genkeypair -v -keystore release.jks -alias release -keyalg RSA -keysize 4096 -validity 10000
-```
-
-Danach `./gradlew assembleRelease`. Ohne `keystore.properties` wird die Release-APK unsigniert gebaut.
-
-Für den automatischen Release-Build in GitHub Actions werden dieselben vier Werte als Repository-Secrets hinterlegt (einmalig bzw. nach Schlüsselwechsel):
-
-```bash
-base64 -w0 release.jks | gh secret set KEYSTORE_BASE64
-gh secret set KEYSTORE_PASSWORD   # Wert von storePassword
-gh secret set KEY_ALIAS           # Wert von keyAlias
-gh secret set KEY_PASSWORD        # Wert von keyPassword
-```
+Ohne `keystore.properties` wird Release unsigniert gebaut. Für GitHub Actions werden dieselben vier Werte als Repository-Secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) hinterlegt.
 
 ## Lizenz
 
@@ -116,10 +134,9 @@ Dieser Code steht unter der **PolyForm Noncommercial License 1.0.0** (vollständ
 
 Kurz gesagt (verbindlich ist nur der Lizenztext):
 
-- **Erlaubt** – für nicht-kommerzielle Zwecke: den Code ansehen, privat nutzen, verändern und weitergeben, z. B. für Hobby, Lernen oder Forschung. Ausdrücklich erlaubt ist die Nutzung auch durch gemeinnützige Organisationen, Schulen und Hochschulen, öffentliche Forschungs-, Gesundheits- und Sicherheitseinrichtungen sowie Behörden.
+- **Erlaubt** – für nicht-kommerzielle Zwecke: den Code ansehen, privat nutzen, verändern und weitergeben, z. B. für Hobby, Lernen oder Forschung (einschließlich gemeinnütziger Organisationen, Bildungseinrichtungen, öffentlicher Forschung und Behörden).
 - **Nicht erlaubt** – jede kommerzielle Nutzung: den Code oder eine darauf aufbauende App verkaufen, mit Werbung oder In-App-Käufen Geld verdienen oder ihn in einem Unternehmen zu Geschäftszwecken einsetzen.
-- Bei jeder Weitergabe müssen die Lizenzbedingungen und die Zeile `Required Notice: …` aus LICENSE.md mitgegeben werden.
+- Bei jeder Weitergabe müssen die Lizenzbedingungen und die Zeile `Required Notice: …` aus `LICENSE.md` mitgegeben werden.
 - Die Lizenz gibt **keine Rechte am Namen „Schichtwecker“ oder am Logo**.
-- Die **App selbst** (z. B. aus Google Play) darf jeder ganz normal benutzen – die Lizenz betrifft nur den Quellcode.
 
-Enthaltene fremde Bestandteile behalten ihre eigenen Lizenzen, u. a. die Schrift „M PLUS Rounded 1c“ (SIL Open Font License, `app/src/main/assets/anime/fonts/OFL.txt`) und die Android-/Kotlin-Bibliotheken (Apache License 2.0).
+Enthaltene Open-Source-Bibliotheken behalten ihre jeweiligen Lizenzen (Rust-Crates `chrono`, `chrono-tz`, `serde`, `serde_json`, `thiserror`, `uniffi` unter MIT/Apache-2.0, `jna` unter Apache-2.0 / LGPL-2.1+ Dual-Lizenz sowie AndroidX-/Material-/Kotlin-Bibliotheken unter Apache-2.0; einsehbar in der App unter *Schichtplan → App → Open-Source-Lizenzen*).

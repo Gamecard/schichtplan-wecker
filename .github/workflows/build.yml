@@ -1,6 +1,8 @@
-# Prüft jeden Push: Web-Tests, Android-Lint, Debug-Build.
-# Bei einem Versions-Tag (z. B. v1.5) zusätzlich: signierte Release-APK bauen und als
-# GitHub-Release veröffentlichen. Dafür nötige Secrets (Repo → Settings → Secrets → Actions):
+# Prüft jeden Push & PR: Rust-Core-Tests (cargo test), Kotlin/UniFFI-Unit-Tests,
+# Android-Lint (lintDebug + lintVitalRelease) sowie Debug-APK-Build.
+# Bei einem Versions-Tag (z. B. v2.0.0) zusätzlich: signierte Release-APK & Play-Store-AAB
+# bauen, Signatur verifizieren und APK als GitHub-Release veröffentlichen.
+# Benötigte Secrets (Repo → Settings → Secrets → Actions):
 #   KEYSTORE_BASE64    base64 des release.jks
 #   KEYSTORE_PASSWORD  storePassword
 #   KEY_ALIAS          keyAlias
@@ -9,7 +11,7 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, v2-rust-native]
     tags: ['v*']
   pull_request:
 
@@ -20,34 +22,43 @@ jobs:
   check:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
 
-      - name: Web-Tests
-        uses: actions/setup-node@v7
+      - name: Rust-Toolchain & Android-Targets installieren
+        uses: dtolnay/rust-toolchain@stable
         with:
-          node-version: 22
-      - run: npm ci && npm test
-        working-directory: tests
+          targets: aarch64-linux-android,x86_64-linux-android
 
-      - uses: actions/setup-java@v6
+      - name: Cargo-Registry & Build-Cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Rust-Core Unit-Tests
+        run: cargo test --locked
+
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
-      - uses: gradle/actions/setup-gradle@v6
 
-      - name: Android-SDK-Plattform installieren
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36.1" > /dev/null
+      - uses: gradle/actions/setup-gradle@v4
 
-      - name: Lint und Debug-Build
-        run: ./gradlew lintDebug assembleDebug
+      - name: Android-SDK-Plattform & NDK sicherstellen
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36.1" > /dev/null
+          if [ ! -d "$ANDROID_HOME/ndk" ] || [ -z "$(ls -A "$ANDROID_HOME/ndk" 2>/dev/null)" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" > /dev/null
+          fi
 
-      - uses: actions/upload-artifact@v7
+      - name: Unit-Tests, Lint (Debug + VitalRelease) und Debug-APK
+        run: ./gradlew testDebugUnitTest lintDebug lintVitalRelease assembleDebug
+
+      - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: lint-bericht
           path: app/build/reports/lint-results-debug.html
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v4
         with:
           name: app-debug
           path: app/build/outputs/apk/debug/app-debug.apk
@@ -59,12 +70,22 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
+      - uses: actions/checkout@v4
+
+      - name: Rust-Toolchain & Android-Targets installieren
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - name: Cargo-Registry & Build-Cache
+        uses: Swatinem/rust-cache@v2
+
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
-      - uses: gradle/actions/setup-gradle@v6
+
+      - uses: gradle/actions/setup-gradle@v4
 
       - name: Tag muss zur App-Version passen
         run: |
@@ -73,7 +94,7 @@ jobs:
             echo "::error::Tag $GITHUB_REF_NAME passt nicht zu versionName $VERSION"; exit 1
           fi
 
-      - name: Signierschlüssel aus Secrets
+      - name: Signierschlüssel aus Secrets wiederherstellen
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -90,14 +111,24 @@ jobs:
           printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
             "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
 
-      - name: Android-SDK-Plattform installieren
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36.1" > /dev/null
-
-      - name: Release-APK bauen und Signatur prüfen
+      - name: Android-SDK-Plattform & NDK sicherstellen
         run: |
-          ./gradlew assembleRelease
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36.1" > /dev/null
+          if [ ! -d "$ANDROID_HOME/ndk" ] || [ -z "$(ls -A "$ANDROID_HOME/ndk" 2>/dev/null)" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" > /dev/null
+          fi
+
+      - name: Release-APK & App-Bundle (AAB) bauen und Signatur prüfen
+        run: |
+          ./gradlew assembleRelease bundleRelease
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n1)
           "$APKSIGNER" verify app/build/outputs/apk/release/app-release.apk
+          jarsigner -verify app/build/outputs/bundle/release/app-release.aab > /dev/null
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-release-aab
+          path: app/build/outputs/bundle/release/app-release.aab
 
       - name: GitHub-Release veröffentlichen
         env:

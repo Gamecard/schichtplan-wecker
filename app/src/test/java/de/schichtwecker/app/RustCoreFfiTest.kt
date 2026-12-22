@@ -1,0 +1,85 @@
+package de.schichtwecker.app
+
+import de.schichtwecker.app.uniffi.DstResolution
+import de.schichtwecker.app.uniffi.LocalDate
+import de.schichtwecker.app.uniffi.SchichtplanEngine
+import de.schichtwecker.app.uniffi.ShiftType
+import de.schichtwecker.app.uniffi.StartMode
+import de.schichtwecker.app.uniffi.WallTime
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.Instant
+
+/**
+ * End-to-End JVM-Unit-Test der generierten Mozilla-UniFFI-Kotlin-Bindings gegen die echte
+ * Rust-Bibliothek (`libschichtplan_core.so`).
+ */
+class RustCoreFfiTest {
+
+    @Test
+    fun uniffi_bridge_computes_dst_spring_forward_and_autumn_fallback_from_kotlin() {
+        val engine = SchichtplanEngine.newInMemory("de")
+        // Start Montag 22.03.2027, durchgehend Frühschicht
+        engine.setStartDate(LocalDate(2027, 3u, 22u), StartMode.ISO_WEEK)
+        engine.setPattern(1u, List(7) { ShiftType.EARLY }, repeat = true)
+        // Weckzeit 02:30 Uhr -> fällt am Sonntag 28.03.2027 genau in die Sommerzeit-Lücke (02:00 -> 03:00)!
+        engine.setShiftAlarm(ShiftType.EARLY, enabled = true, time = WallTime(2u, 30u))
+
+        val beforeSpringGapMs = Instant.parse("2027-03-28T00:00:00Z").toEpochMilli()
+        val springAlarm = engine.computeNextAlarm(beforeSpringGapMs, "Europe/Berlin")
+        assertNotNull(springAlarm)
+        assertEquals(
+            DstResolution.GapShifted(WallTime(3u, 0u)),
+            springAlarm!!.dstResolution
+        )
+        assertEquals(Instant.parse("2027-03-28T01:00:00Z").toEpochMilli(), springAlarm.triggerUtcMs)
+
+        // Herbst-Zeitumstellung Sonntag 31.10.2027: 02:30 existiert zweimal -> früheres Auftreten (00:30 UTC)!
+        val beforeAutumnAmbiguousMs = Instant.parse("2027-10-30T23:00:00Z").toEpochMilli()
+        val autumnAlarm = engine.computeNextAlarm(beforeAutumnAmbiguousMs, "Europe/Berlin")
+        assertNotNull(autumnAlarm)
+        assertEquals(DstResolution.AmbiguousEarliest, autumnAlarm!!.dstResolution)
+        assertEquals(Instant.parse("2027-10-31T00:30:00Z").toEpochMilli(), autumnAlarm.triggerUtcMs)
+    }
+
+    @Test
+    fun uniffi_bridge_migrates_v1_21_state_and_returns_legacy_request_codes() {
+        val engine = SchichtplanEngine.newInMemory("de")
+        val legacyState = """
+            {
+              "startDate": "2026-12-21",
+              "weeksCount": 2,
+              "patternRepeat": true,
+              "country": "DE",
+              "bundesland": "BY",
+              "pattern": [2,2,2,2,2,1,1, 3,3,3,3,3,1,1],
+              "alarmTimes": {"1":"07:00","2":"05:30","3":"13:00","4":"21:00"},
+              "alarmEnabled": {"1":false,"2":true,"3":false,"4":false},
+              "autoSchedule": {"1":false,"2":true,"3":false,"4":false,"free":false}
+            }
+        """.trimIndent()
+        val legacyStore = """
+            {
+              "shift-2026-12-28-t3": {"message":"Spät","millis":1798459200000,"rc":424242,"y":2026,"mo":12,"d":28,"h":13,"mi":0}
+            }
+        """.trimIndent()
+
+        val report = engine.migrateFromV1(
+            legacyAppStateJson = legacyState,
+            legacyAlarmStoreJson = legacyStore,
+            legacyAlarmOptionsJson = null,
+            legacyLanguageSetting = "de",
+            legacyDesignSetting = "classic",
+            legacyRingtoneUri = null,
+            legacyRingtoneName = null,
+            nowUtcMs = Instant.parse("2026-12-22T12:00:00Z").toEpochMilli(),
+            tzId = "Europe/Berlin"
+        )
+        assertTrue(report.performed)
+        assertEquals(listOf(424242), report.legacyRequestCodesToCancel)
+        assertTrue(engine.getState().migratedFromV1)
+        assertEquals("BY", engine.getState().regionCode)
+    }
+}

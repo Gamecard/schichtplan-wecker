@@ -43,12 +43,28 @@ fun resolveSdkDir(repoRoot: File): File {
     throw GradleException("Android SDK nicht gefunden (weder in local.properties noch ANDROID_HOME/ANDROID_SDK_ROOT).")
 }
 
-fun resolveNdkPrebuiltBin(sdkDir: File): File {
-    val envNdk = System.getenv("ANDROID_NDK_HOME")?.let(::File)?.takeIf { it.isDirectory }
-    val ndkRoot = envNdk ?: sdkDir.resolve("ndk").listFiles()
-        ?.filter { it.isDirectory }
-        ?.maxByOrNull { it.name }
-        ?: throw GradleException("Kein Android NDK unter ${sdkDir.resolve("ndk")} oder ANDROID_NDK_HOME gefunden.")
+// EINE fest gepinnte NDK-Version für Rust-Linker UND AGP (stripReleaseDebugSymbols).
+// Ohne genau diese Version kann AGP die .so-Dateien nicht strippen (CI v2.0.0: +1,6 MB APK)
+// und Builds zwischen lokal und CI wären nicht reproduzierbar. Beim Ändern auch
+// .github/workflows/build.yml (sdkmanager "ndk;…") anpassen.
+val pinnedNdkVersion = "28.2.13676358"
+
+fun ndkRevision(ndkRoot: File): String? {
+    val props = ndkRoot.resolve("source.properties").takeIf { it.isFile } ?: return null
+    return Properties().apply { props.inputStream().use { load(it) } }.getProperty("Pkg.Revision")?.trim()
+}
+
+fun resolveNdkPrebuiltBin(sdkDir: File, version: String): File {
+    val candidates = listOfNotNull(
+        sdkDir.resolve("ndk/$version"),
+        System.getenv("ANDROID_NDK_HOME")?.let(::File),
+        System.getenv("ANDROID_NDK_ROOT")?.let(::File)
+    )
+    val ndkRoot = candidates.firstOrNull { it.isDirectory && ndkRevision(it) == version }
+        ?: throw GradleException(
+            "Android NDK $version nicht gefunden (gesucht: ${candidates.joinToString()}). " +
+                "Installieren mit: sdkmanager \"ndk;$version\""
+        )
 
     val prebuiltRoot = ndkRoot.resolve("toolchains/llvm/prebuilt")
     val hostDir = prebuiltRoot.listFiles()?.firstOrNull { it.isDirectory }
@@ -119,6 +135,7 @@ android {
         }
     }
     namespace = "de.schichtwecker.app"
+    ndkVersion = pinnedNdkVersion
     compileSdk {
         version = release(36) {
             minorApiLevel = 1
@@ -160,6 +177,15 @@ android {
         viewBinding = true
     }
 
+    // JNA bringt libjnidispatch.so auch für längst tote ABIs mit, für die das NDK kein
+    // llvm-strip mehr hat („Unable to strip …“). Sie landen wegen abiFilters ohnehin nicht
+    // in der APK – ausschließen hält das Build-Log sauber, damit echte Strip-Fehler auffallen.
+    packaging {
+        jniLibs.excludes += "lib/mips/**"
+        jniLibs.excludes += "lib/mips64/**"
+        jniLibs.excludes += "lib/armeabi/**"
+    }
+
     sourceSets {
         getByName("main") {
             kotlin.directories.add(generatedUniffiDir.get().asFile.absolutePath)
@@ -182,11 +208,13 @@ val buildRustAndroidJniLibs = tasks.register("buildRustAndroidJniLibs") {
     inputs.dir(rustDir)
     inputs.file(repoRootDir.resolve("Cargo.toml"))
     inputs.file(repoRootDir.resolve("Cargo.lock"))
+    val ndkVer = pinnedNdkVersion
     inputs.property("minApiLevel", api)
+    inputs.property("ndkVersion", ndkVer)
     outputs.dir(outDirProvider)
 
     doLast {
-        val llvmBin = resolveNdkPrebuiltBin(resolveSdkDir(repoRootDir))
+        val llvmBin = resolveNdkPrebuiltBin(resolveSdkDir(repoRootDir), ndkVer)
         val arBin = llvmBin.resolve("llvm-ar")
         val outRoot = outDirProvider.get().asFile
         outRoot.deleteRecursively()

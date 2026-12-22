@@ -22,7 +22,7 @@ jobs:
   check:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Rust-Toolchain & Android-Targets installieren
         uses: dtolnay/rust-toolchain@stable
@@ -35,30 +35,30 @@ jobs:
       - name: Rust-Core Unit-Tests
         run: cargo test --locked
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 21
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
 
-      - name: Android-SDK-Plattform & NDK sicherstellen
+      # NDK-Version muss exakt zu pinnedNdkVersion in app/build.gradle.kts passen –
+      # sonst kann AGP die .so-Dateien nicht strippen (Runner bringt nur ein älteres NDK mit).
+      - name: Android-SDK-Plattform & gepinntes NDK installieren
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36.1" > /dev/null
-          if [ ! -d "$ANDROID_HOME/ndk" ] || [ -z "$(ls -A "$ANDROID_HOME/ndk" 2>/dev/null)" ]; then
-            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" > /dev/null
-          fi
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36.1" "ndk;28.2.13676358" > /dev/null
+          test -f "$ANDROID_HOME/ndk/28.2.13676358/source.properties"
 
       - name: Unit-Tests, Lint (Debug + VitalRelease) und Debug-APK
         run: ./gradlew testDebugUnitTest lintDebug lintVitalRelease assembleDebug
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: lint-bericht
           path: app/build/reports/lint-results-debug.html
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: app-debug
           path: app/build/outputs/apk/debug/app-debug.apk
@@ -70,7 +70,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Rust-Toolchain & Android-Targets installieren
         uses: dtolnay/rust-toolchain@stable
@@ -80,12 +80,12 @@ jobs:
       - name: Cargo-Registry & Build-Cache
         uses: Swatinem/rust-cache@v2
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 21
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
 
       - name: Tag muss zur App-Version passen
         run: |
@@ -111,12 +111,12 @@ jobs:
           printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
             "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
 
-      - name: Android-SDK-Plattform & NDK sicherstellen
+      # NDK-Version muss exakt zu pinnedNdkVersion in app/build.gradle.kts passen –
+      # sonst kann AGP die .so-Dateien nicht strippen (Runner bringt nur ein älteres NDK mit).
+      - name: Android-SDK-Plattform & gepinntes NDK installieren
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36.1" > /dev/null
-          if [ ! -d "$ANDROID_HOME/ndk" ] || [ -z "$(ls -A "$ANDROID_HOME/ndk" 2>/dev/null)" ]; then
-            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" > /dev/null
-          fi
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36.1" "ndk;28.2.13676358" > /dev/null
+          test -f "$ANDROID_HOME/ndk/28.2.13676358/source.properties"
 
       - name: Release-APK & App-Bundle (AAB) bauen und Signatur prüfen
         run: |
@@ -125,7 +125,7 @@ jobs:
           "$APKSIGNER" verify app/build/outputs/apk/release/app-release.apk
           jarsigner -verify app/build/outputs/bundle/release/app-release.aab > /dev/null
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: app-release-aab
           path: app/build/outputs/bundle/release/app-release.aab

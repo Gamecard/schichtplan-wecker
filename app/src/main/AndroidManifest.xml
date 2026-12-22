@@ -4,7 +4,7 @@
 
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <!-- setAlarmClock() braucht ab Android 12 eine Exact-Alarm-Berechtigung. USE_EXACT_ALARM
-         wird Wecker-Apps automatisch erteilt (ohne Nutzerfreigabe, nicht widerrufbar). -->
+         wird Wecker-Apps ab Android 13 automatisch erteilt; SCHEDULE_EXACT_ALARM dient für API 31/32. -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -22,14 +22,10 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Schichtwecker"
->
+        android:theme="@style/Theme.Schichtwecker">
 
-        <!-- Drehen/Größe ändern: Activity bleibt bestehen, sonst lädt die WebView neu und Eingaben
-             (z. B. in der Einrichtung) gehen verloren. uiMode NICHT aufnehmen: hell/dunkel braucht das neue Theme -->
         <activity
             android:name="de.schichtwecker.app.MainActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation"
             android:exported="true"
             android:theme="@style/Theme.Schichtwecker">
             <intent-filter>
@@ -44,7 +40,7 @@
             android:enabled="true"
             android:exported="false" />
 
-        <!-- Plant gespeicherte Wecker nach Neustart / Update / Zeitwechsel neu ein -->
+        <!-- Plant den nächsten Wecker nach Neustart (auch Direct Boot), App-Update, Zeit-/Zeitzonen- & Sprachwechsel neu ein -->
         <receiver
             android:name="de.schichtwecker.app.BootReceiver"
             android:directBootAware="true"
@@ -55,12 +51,11 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
-                <!-- Systemsprache gewechselt: Kanal-Name + Widget neu (Sprache „automatisch“) -->
                 <action android:name="android.intent.action.LOCALE_CHANGED" />
             </intent-filter>
         </receiver>
 
-        <!-- Startbildschirm-Widget: heutige Schicht + nächster Wecker -->
+        <!-- Startbildschirm-Widget: heutige & morgige Schicht + nächster Wecker -->
         <receiver
             android:name="de.schichtwecker.app.ShiftWidget"
             android:directBootAware="true"
@@ -73,7 +68,7 @@
                 android:resource="@xml/widget_shift_info" />
         </receiver>
 
-        <!-- Spielt den Weckton, unabhängig von der sichtbaren AlarmActivity -->
+        <!-- Spielt den Weckton als Foreground-Service, unabhängig von der sichtbaren AlarmActivity -->
         <service
             android:name="de.schichtwecker.app.AlarmService"
             android:directBootAware="true"
@@ -88,7 +83,8 @@
             android:showWhenLocked="true"
             android:turnScreenOn="true"
             android:taskAffinity=""
-            android:excludeFromRecents="true" />
+            android:excludeFromRecents="true"
+            tools:targetApi="27" />
 
     </application>
 

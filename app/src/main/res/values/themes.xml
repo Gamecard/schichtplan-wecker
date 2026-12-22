@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-
-    <style name="Theme.Schichtwecker" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.Schichtwecker" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/surface_bg</item>
+        <item name="android:colorPrimary">@color/primary</item>
+        <item name="android:textColorPrimary">@color/on_surface</item>
+        <item name="android:textColorSecondary">@color/on_surface_muted</item>
+    </style>
 </resources>

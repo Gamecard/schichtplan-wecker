@@ -12,6 +12,7 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -27,47 +28,59 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Spielt den Weckton als Foreground-Service. Die [AlarmActivity] ist nur noch die Oberfläche:
- * Schließt sie sich (Ein/Aus-Taste, Home), klingelt der Wecker weiter, bis „Aus“ oder
- * „Schlummern“ gedrückt wird (Activity oder Benachrichtigung) oder nach 15 Minuten.
+ * Spielt den Weckton und die Vibration als Foreground-Service (kompatibel ab Android 8.0 / API 26 bis API 36).
  */
 class AlarmService : Service() {
 
-    data class Ringing(val key: String, val message: String, val snoozeMinutes: Int)
+    data class Ringing(
+        val key: String,
+        val message: String,
+        val snoozeMinutes: Int,
+        val risingVolume: Boolean,
+        val vibrateOnly: Boolean,
+        val ringtoneUri: String?
+    )
 
     companion object {
         private const val TAG = "SchichtplanAlarm"
         private const val ACTION_START = "de.schichtwecker.app.action.START"
         const val ACTION_DISMISS = "de.schichtwecker.app.action.DISMISS"
         const val ACTION_SNOOZE = "de.schichtwecker.app.action.SNOOZE"
+
         private const val NOTIFICATION_ID_BASE = 4711
         private var notificationCounter = 0
         private const val AUTO_DISMISS_MS = 15 * 60 * 1000L
+        private const val RISING_DURATION_MS = 60_000L
         private const val RISING_START = 0.05f
-        /** Spätester Tonstart, falls der Wecker-Bildschirm nicht erscheint (z. B. Handy in Benutzung). */
         private const val SOUND_FALLBACK_MS = 1500L
 
-        /** Laufender Dienst – damit [onAlarmScreenVisible] den Ton ohne Intent anstoßen kann. */
         private var instance: AlarmService? = null
 
-        /**
-         * Vom Wecker-Bildschirm aufgerufen, sobald er sichtbar ist (onResume). Der Ton startet
-         * erst dann: Android 16 („Audio-Härtung“) behandelt Wiedergabe einer App, die nicht im
-         * Vordergrund ist, als Hintergrund-Ton und will sie künftig stummschalten.
-         */
-        fun onAlarmScreenVisible() { instance?.startSoundIfPending() }
+        /** Vom Wecker-Bildschirm (`AlarmActivity.onResume`) aufgerufen, sobald er sichtbar ist (Android-16-Audio-Härtung). */
+        fun onAlarmScreenVisible() {
+            instance?.startSoundIfPending()
+        }
 
         private val _ringing = MutableStateFlow<Ringing?>(null)
-        /** Aktuell klingelnder Wecker (null = Ruhe) – die AlarmActivity beobachtet das. */
         val ringing: StateFlow<Ringing?> = _ringing.asStateFlow()
 
-        fun startIntent(context: Context, key: String, message: String, requestCode: Int) =
-            Intent(context, AlarmService::class.java).apply {
-                action = ACTION_START
-                putExtra(AlarmScheduler.EXTRA_KEY, key)
-                putExtra(AlarmScheduler.EXTRA_MESSAGE, message)
-                putExtra(AlarmScheduler.EXTRA_REQUEST_CODE, requestCode)
-            }
+        fun startIntent(
+            context: Context,
+            key: String,
+            message: String,
+            snoozeMinutes: Int = 5,
+            risingVolume: Boolean = false,
+            vibrateOnly: Boolean = false,
+            ringtoneUri: String? = null
+        ) = Intent(context, AlarmService::class.java).apply {
+            action = ACTION_START
+            putExtra(AlarmCoordinator.EXTRA_KEY, key)
+            putExtra(AlarmCoordinator.EXTRA_MESSAGE, message)
+            putExtra(AlarmCoordinator.EXTRA_SNOOZE_MINUTES, snoozeMinutes)
+            putExtra(AlarmCoordinator.EXTRA_RISING_VOLUME, risingVolume)
+            putExtra(AlarmCoordinator.EXTRA_VIBRATE_ONLY, vibrateOnly)
+            if (!ringtoneUri.isNullOrBlank()) putExtra(AlarmCoordinator.EXTRA_RINGTONE_URI, ringtoneUri)
+        }
 
         fun actionIntent(context: Context, action: String) =
             Intent(context, AlarmService::class.java).setAction(action)
@@ -75,7 +88,6 @@ class AlarmService : Service() {
 
     private var mediaPlayer: MediaPlayer? = null
     private var focusRequest: AudioFocusRequest? = null
-    /** true, solange ein Wecker klingeln soll, der Ton aber noch nicht gestartet ist. */
     private var soundPending = false
     private val soundFallback = Runnable { startSoundIfPending() }
     private var vibrator: Vibrator? = null
@@ -85,6 +97,7 @@ class AlarmService : Service() {
         Log.w(TAG, "Auto-Dismiss nach 15 Min")
         stopRinging()
     }
+    private var notificationId = NOTIFICATION_ID_BASE
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -95,11 +108,29 @@ class AlarmService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START -> start(
-                intent.getStringExtra(AlarmScheduler.EXTRA_KEY) ?: "unbekannt",
-                intent.getStringExtra(AlarmScheduler.EXTRA_MESSAGE)
-                    ?: I18n.t(this, "native.alarm.defaultMessage")
-            )
+            ACTION_START -> {
+                val state = runCatching { CoreHolder.get(this).getState() }.getOrNull()
+                val key = intent.getStringExtra(AlarmCoordinator.EXTRA_KEY) ?: "unbekannt"
+                val defaultMsg = runCatching {
+                    CoreHolder.get(this).translate("native.alarm.defaultMessage")
+                }.getOrDefault("Zeit aufzustehen!")
+                val msg = intent.getStringExtra(AlarmCoordinator.EXTRA_MESSAGE) ?: defaultMsg
+                val snoozeMin = intent.getIntExtra(
+                    AlarmCoordinator.EXTRA_SNOOZE_MINUTES,
+                    state?.behavior?.snoozeMinutes?.toInt() ?: 5
+                )
+                val rising = intent.getBooleanExtra(
+                    AlarmCoordinator.EXTRA_RISING_VOLUME,
+                    state?.behavior?.risingVolume ?: false
+                )
+                val vibOnly = intent.getBooleanExtra(
+                    AlarmCoordinator.EXTRA_VIBRATE_ONLY,
+                    state?.behavior?.vibrateOnly ?: false
+                )
+                val ringUri = intent.getStringExtra(AlarmCoordinator.EXTRA_RINGTONE_URI)
+                    ?: state?.behavior?.customRingtoneUri
+                start(Ringing(key, msg, snoozeMin, rising, vibOnly, ringUri))
+            }
             ACTION_SNOOZE -> snooze()
             ACTION_DISMISS -> stopRinging()
             else -> if (_ringing.value == null) stopSelf()
@@ -107,37 +138,40 @@ class AlarmService : Service() {
         return START_NOT_STICKY
     }
 
-    /** ID der aktuellen Wecker-Benachrichtigung. Jeder Wecker bekommt eine neue, damit
-     *  SystemUI ihn als NEUE Benachrichtigung behandelt und den Vollbild-Wecker zeigt –
-     *  auch wenn der vorige (z. B. Vorwecker) noch klingelt. */
-    private var notificationId = NOTIFICATION_ID_BASE
-
-    private fun start(key: String, message: String) {
+    private fun start(spec: Ringing) {
         AlarmReceiver.ensureNotificationChannel(this)
         val previousId = notificationId
         notificationCounter = (notificationCounter + 1) % 1000
         notificationId = NOTIFICATION_ID_BASE + notificationCounter
-        // startForeground muss nach startForegroundService() sofort erfolgen
+
+        val notification = buildNotification(spec.message, spec.snoozeMinutes)
         try {
-            startForeground(
-                notificationId, buildNotification(message),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    notificationId,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+            } else {
+                startForeground(notificationId, notification)
+            }
         } catch (e: Exception) {
-            // Lieber ohne Vordergrund-Status klingeln als gar nicht
             Log.e(TAG, "startForeground fehlgeschlagen", e)
         }
-        // Benachrichtigung eines noch laufenden Weckers entfernen (die neue hat eine neue ID)
-        if (previousId != notificationId) getSystemService(NotificationManager::class.java)?.cancel(previousId)
-        // Ein neuer Wecker ersetzt einen noch laufenden
+
+        if (previousId != notificationId) {
+            getSystemService(NotificationManager::class.java)?.cancel(previousId)
+        }
+
         stopSound()
-        _ringing.value = Ringing(key, message, AlarmOptions.snoozeMinutes(this))
+        _ringing.value = spec
 
         if (wakeLock?.isHeld != true) {
             wakeLock = getSystemService(PowerManager::class.java)
-                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "schichtplan:alarm")
-                .apply { acquire(AUTO_DISMISS_MS + 60_000L) }
+                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "schichtplan:alarm")
+                ?.apply { acquire(AUTO_DISMISS_MS + 60_000L) }
         }
+
         startVibration()
         handler.removeCallbacks(autoDismiss)
         handler.postDelayed(autoDismiss, AUTO_DISMISS_MS)
@@ -145,38 +179,38 @@ class AlarmService : Service() {
         try {
             startActivity(alarmActivityIntent())
         } catch (e: Exception) {
-            // Kein Problem: Die Vollbild-Benachrichtigung zeigt die Activity bzw. Heads-up.
-            Log.w(TAG, "AlarmActivity nicht direkt startbar: ${e.message}")
+            Log.w(TAG, "AlarmActivity nicht direkt aus Hintergrund startbar (FullScreenIntent übernimmt): ${e.message}")
         }
-        // Ton erst, wenn der Wecker-Bildschirm sichtbar ist (onAlarmScreenVisible) – spätestens
-        // nach SOUND_FALLBACK_MS. „Nur Vibration“: kein Ton (Vibration läuft immer).
-        if (!AlarmOptions.vibrateOnly(this)) {
+
+        if (!spec.vibrateOnly) {
             soundPending = true
             handler.postDelayed(soundFallback, SOUND_FALLBACK_MS)
-            // Bildschirm schon sichtbar (z. B. zweiter Wecker, während der erste klingelt)?
-            if (_ringing.value != null && AlarmActivity.isVisible) startSoundIfPending()
+            if (_ringing.value != null && AlarmActivity.isVisible) {
+                startSoundIfPending()
+            }
         }
     }
 
-    /** Startet den Ton genau einmal pro Wecker (Bildschirm sichtbar oder Ersatz-Zeitpunkt). */
     private fun startSoundIfPending() {
-        if (!soundPending || _ringing.value == null) return
+        val current = _ringing.value ?: return
+        if (!soundPending) return
         soundPending = false
         handler.removeCallbacks(soundFallback)
         requestAlarmFocus()
-        startSound()
+        startSound(soundCandidates(current.ringtoneUri), current.risingVolume)
     }
 
-    /** Meldet den Ton als Wecker-Ton an (Audio-Fokus) – andere Wiedergabe pausiert solange. */
     private fun requestAlarmFocus() {
         try {
             val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                 .setAudioAttributes(alarmAttributes())
                 .setOnAudioFocusChangeListener { }
                 .build()
-            val result = getSystemService(AudioManager::class.java).requestAudioFocus(req)
+            val result = getSystemService(AudioManager::class.java)?.requestAudioFocus(req)
             focusRequest = req
-            if (result != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) Log.w(TAG, "Audio-Fokus nicht erteilt ($result) – Ton läuft trotzdem")
+            if (result != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                Log.w(TAG, "Audio-Fokus nicht erteilt ($result) – Ton läuft trotzdem")
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Audio-Fokus nicht anforderbar: ${e.message}")
         }
@@ -184,7 +218,10 @@ class AlarmService : Service() {
 
     private fun abandonAlarmFocus() {
         focusRequest?.let {
-            try { getSystemService(AudioManager::class.java).abandonAudioFocusRequest(it) } catch (_: Exception) {}
+            try {
+                getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(it)
+            } catch (_: Exception) {
+            }
         }
         focusRequest = null
     }
@@ -197,13 +234,8 @@ class AlarmService : Service() {
     private fun snooze() {
         val current = _ringing.value
         if (current != null) {
-            val ok = AlarmScheduler.scheduleAt(
-                this, AlarmScheduler.snoozeKeyOf(current.key),
-                System.currentTimeMillis() + current.snoozeMinutes * 60_000L,
-                current.message
-            )
+            val ok = AlarmCoordinator.scheduleSnooze(this, current.key, current.message)
             if (!ok) Log.e(TAG, "Schlummern konnte nicht geplant werden")
-            ShiftWidget.refresh(this)
         }
         stopRinging()
     }
@@ -230,18 +262,34 @@ class AlarmService : Service() {
     private fun alarmActivityIntent() = Intent(this, AlarmActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
-    private fun buildNotification(message: String): android.app.Notification {
+    private fun buildNotification(message: String, snoozeMinutes: Int): android.app.Notification {
         val fullScreen = PendingIntent.getActivity(
-            this, NOTIFICATION_ID_BASE, alarmActivityIntent(),
+            this,
+            NOTIFICATION_ID_BASE,
+            alarmActivityIntent(),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         fun servicePi(action: String, rc: Int) = PendingIntent.getService(
-            this, rc, actionIntent(this, action),
+            this,
+            rc,
+            actionIntent(this, action),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+
+        val (title, dismissTxt, snoozeTxt) = try {
+            val engine = CoreHolder.get(this)
+            Triple(
+                engine.translate("native.notification.title"),
+                engine.translate("native.alarm.dismiss"),
+                engine.translatePlural("native.alarm.snooze", snoozeMinutes.toLong())
+            )
+        } catch (_: Exception) {
+            Triple("⏰ Schicht-Wecker", "Aus", "Schlummern $snoozeMinutes Min.")
+        }
+
         return NotificationCompat.Builder(this, AlarmReceiver.CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle(I18n.t(this, "native.notification.title"))
+            .setContentTitle(title)
             .setContentText(message)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
@@ -249,23 +297,18 @@ class AlarmService : Service() {
             .setFullScreenIntent(fullScreen, true)
             .setContentIntent(fullScreen)
             .setOngoing(true)
-            .addAction(0, I18n.t(this, "native.alarm.dismiss"), servicePi(ACTION_DISMISS, 1))
-            .addAction(
-                0, I18n.plural(this, "native.alarm.snooze", AlarmOptions.snoozeMinutes(this)),
-                servicePi(ACTION_SNOOZE, 2)
-            )
+            .addAction(0, dismissTxt, servicePi(ACTION_DISMISS, 1))
+            .addAction(0, snoozeTxt, servicePi(ACTION_SNOOZE, 2))
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
     }
 
-    /** [onFailed]: Datei lesbar, aber nicht abspielbar (beschädigt, unbekanntes Format) – das meldet Android erst später. */
-    private fun createPlayer(uri: Uri, onFailed: () -> Unit): MediaPlayer {
+    private fun createPlayer(uri: Uri, rising: Boolean, onFailed: () -> Unit): MediaPlayer {
         val player = MediaPlayer()
         try {
             player.setAudioAttributes(alarmAttributes())
             player.setDataSource(this, uri)
             player.isLooping = true
-            val rising = AlarmOptions.risingVolume(this)
             if (rising) player.setVolume(RISING_START, RISING_START)
             player.setOnPreparedListener {
                 it.start()
@@ -288,24 +331,26 @@ class AlarmService : Service() {
         }
     }
 
-    /** Lautstärke in Schritten von leise auf voll (innerhalb der Alarm-Lautstärke des Systems). */
     private fun startRisingVolume(player: MediaPlayer) {
         val steps = 30
-        val stepMs = AlarmOptions.RISING_DURATION_MS / steps
+        val stepMs = RISING_DURATION_MS / steps
         for (i in 1..steps) {
             handler.postDelayed({
                 if (mediaPlayer === player) {
                     val v = RISING_START + (1f - RISING_START) * i / steps
-                    try { player.setVolume(v, v) } catch (_: Exception) {}
+                    try {
+                        player.setVolume(v, v)
+                    } catch (_: Exception) {
+                    }
                 }
             }, stepMs * i)
         }
     }
 
-    /** Eigener Ton bzw. Standard-Weckton, danach die übrigen Systemtöne – ein Wecker darf nicht stumm bleiben. */
-    private fun soundCandidates(): List<Uri> {
-        // Darf nie werfen: Scheitert schon die Auswahl des eigenen Tons, bleiben die Systemtöne
-        val preferred = try { AlarmReceiver.getAlarmSoundUri(this) } catch (e: Exception) {
+    private fun soundCandidates(preferredCustomUri: String?): List<Uri> {
+        val preferred = try {
+            AlarmReceiver.resolveAlarmSoundUri(this, preferredCustomUri)
+        } catch (e: Exception) {
             Log.e(TAG, "Weckton nicht ermittelbar", e)
             null
         }
@@ -317,8 +362,7 @@ class AlarmService : Service() {
         ).distinct()
     }
 
-    /** Spielt den ersten abspielbaren Ton; scheitert einer (sofort oder beim Laden), kommt der nächste. */
-    private fun startSound(candidates: List<Uri> = soundCandidates()) {
+    private fun startSound(candidates: List<Uri>, rising: Boolean) {
         val uri = candidates.firstOrNull()
         if (uri == null) {
             Log.e(TAG, "Kein Weckton abspielbar – nur Vibration")
@@ -326,27 +370,48 @@ class AlarmService : Service() {
         }
         val rest = candidates.drop(1)
         try {
-            mediaPlayer = createPlayer(uri) { startSound(rest) }
+            mediaPlayer = createPlayer(uri, rising) { startSound(rest, rising) }
         } catch (e: Exception) {
             Log.e(TAG, "Weckton nicht ladbar: $uri", e)
-            startSound(rest)
+            startSound(rest, rising)
+        }
+    }
+
+    private fun resolveVibrator(): Vibrator? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            getSystemService(VibratorManager::class.java)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            getSystemService(Vibrator::class.java)
         }
     }
 
     private fun startVibration() {
-        vibrator = getSystemService(VibratorManager::class.java).defaultVibrator
+        val vib = resolveVibrator() ?: return
+        vibrator = vib
         val effect = VibrationEffect.createWaveform(longArrayOf(0, 800, 400, 800, 400, 800), 0)
-        // Als Wecker-Vibration kennzeichnen – sonst kann Android sie im Lautlos-/„Bitte nicht
-        // stören“-Modus oder bei reduzierter Vibration unterdrücken (wichtig bei „Nur vibrieren“)
-        vibrator?.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            vib.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
+        } else {
+            @Suppress("DEPRECATION")
+            vib.vibrate(effect, alarmAttributes())
+        }
     }
 
     private fun stopSound() {
-        // Laufende Lautstärke-Rampe und Auto-Dismiss verwerfen (start() setzt Auto-Dismiss neu)
         handler.removeCallbacksAndMessages(null)
-        try { mediaPlayer?.let { if (it.isPlaying) it.stop(); it.release() } } catch (_: Exception) {}
+        try {
+            mediaPlayer?.let {
+                if (it.isPlaying) it.stop()
+                it.release()
+            }
+        } catch (_: Exception) {
+        }
         mediaPlayer = null
-        try { vibrator?.cancel() } catch (_: Exception) {}
+        try {
+            vibrator?.cancel()
+        } catch (_: Exception) {
+        }
         vibrator = null
         soundPending = false
         abandonAlarmFocus()

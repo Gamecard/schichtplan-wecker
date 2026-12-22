@@ -7,26 +7,154 @@ import android.app.NotificationManager
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import androidx.core.net.toUri
+import de.schichtwecker.app.uniffi.SchichtplanEngine
 import org.json.JSONObject
 
 /**
- * Zuverlässigkeits-Check: Systemeinstellungen, die Wecker verhindern oder verzögern können
- * (Benachrichtigungen, exakte Wecker, Vollbild, Akku-Einschränkungen, Energiesparmodus).
- *
- * Eine Quelle für alle Prüfungen – `getAlarmPermissionIssue`, der Vollbild-Dialog beim Start
- * und `getReliabilityStatus` (Karte „Zuverlässigkeit“ im Bereich Wecker) lesen von hier.
- *
- * Nicht prüfbar: der EXTREME Energiesparmodus (Pixel u. a.) – er pausiert alle Apps außer den
- * vom Nutzer gewählten „wichtigen Apps“. Das kann die App weder erkennen noch umgehen; die
- * Oberfläche zeigt dazu einen festen Hinweis.
+ * Zuverlässigkeits-Check (kompatibel von Android 8.0 / API 26 bis Android 16 / API 36):
+ * Prüft Systemeinstellungen, die Wecker verhindern oder verzögern können.
  */
 object Reliability {
 
-    /** Standby-Gruppe als Name; 5 (EXEMPTED) und 50 (NEVER) sind im SDK versteckt. */
+    enum class Level { CRIT, WARN, TIP }
+
+    data class CheckRow(
+        val id: String,
+        val isGood: Boolean,
+        val level: Level,
+        val text: String,
+        val target: String
+    )
+
+    data class Report(
+        val checks: List<CheckRow>,
+        val problemCount: Int,
+        val hasCriticalProblem: Boolean,
+        val firstCritical: CheckRow?,
+        val isPowerSaveMode: Boolean,
+        val summaryText: String
+    )
+
+    /**
+     * Versionsabhängige Auswertung aller Zuverlässigkeits-Punkte mit lokalisierten Texten aus dem Rust-Core.
+     */
+    fun evaluateReport(context: Context, engine: SchichtplanEngine): Report {
+        val rows = ArrayList<CheckRow>(6)
+
+        // 1. Benachrichtigungen (App + Wecker-Kanal)
+        val notifsOk = appNotificationsEnabled(context) && alarmChannelEnabled(context)
+        rows.add(
+            CheckRow(
+                id = "notifications",
+                isGood = notifsOk,
+                level = Level.CRIT,
+                text = engine.translate(if (notifsOk) "rel.notifications_ok" else "rel.notifications_bad"),
+                target = "notifications"
+            )
+        )
+
+        // 2. Exakte Alarme (ab Android 12 / API 31 prüf- und änderbar)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val exactOk = canScheduleExactAlarms(context)
+            rows.add(
+                CheckRow(
+                    id = "exact",
+                    isGood = exactOk,
+                    level = Level.CRIT,
+                    text = engine.translate(if (exactOk) "rel.exact_ok" else "rel.exact_bad"),
+                    target = "exact_alarm"
+                )
+            )
+        }
+
+        // 3. Hintergrund-Akkubeschränkung & Standby-Gruppe (ab Android 9 / API 28)
+        var bgRestricted = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            bgRestricted = runCatching {
+                context.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted ?: false
+            }.getOrDefault(false)
+            rows.add(
+                CheckRow(
+                    id = "background",
+                    isGood = !bgRestricted,
+                    level = Level.CRIT,
+                    text = engine.translate(if (!bgRestricted) "rel.background_ok" else "rel.background_bad"),
+                    target = "app_battery"
+                )
+            )
+        }
+
+        // 4. Vollbild-Wecker über Sperrbildschirm (ab Android 14 / API 34 umschaltbar)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val fsOk = canUseFullScreenIntent(context)
+            rows.add(
+                CheckRow(
+                    id = "fullscreen",
+                    isGood = fsOk,
+                    level = Level.WARN,
+                    text = engine.translate(if (fsOk) "rel.fullscreen_ok" else "rel.fullscreen_bad"),
+                    target = "full_screen"
+                )
+            )
+        }
+
+        // 5. Standby-Bucket RESTRICTED (45), falls nicht schon backgroundRestricted aktiv ist
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !bgRestricted) {
+            val bucket = runCatching {
+                context.getSystemService(UsageStatsManager::class.java)?.appStandbyBucket ?: 0
+            }.getOrDefault(0)
+            if (bucket == UsageStatsManager.STANDBY_BUCKET_RESTRICTED) {
+                rows.add(
+                    CheckRow(
+                        id = "bucket",
+                        isGood = false,
+                        level = Level.WARN,
+                        text = engine.translate("rel.bucket_bad"),
+                        target = "app_battery"
+                    )
+                )
+            }
+        }
+
+        // 6. Akku-Optimierung (Empfehlung / TIP – zählt nicht als Fehler)
+        val pm = context.getSystemService(PowerManager::class.java)
+        if (pm != null) {
+            val ignoringOpt = runCatching { pm.isIgnoringBatteryOptimizations(context.packageName) }.getOrDefault(false)
+            rows.add(
+                CheckRow(
+                    id = "battery_opt",
+                    isGood = ignoringOpt,
+                    level = Level.TIP,
+                    text = engine.translate(if (ignoringOpt) "rel.battery_opt_ok" else "rel.battery_opt_bad"),
+                    target = "battery_optimization"
+                )
+            )
+        }
+
+        val problems = rows.filter { !it.isGood && it.level != Level.TIP }
+        val firstCrit = problems.firstOrNull { it.level == Level.CRIT }
+        val powerSave = runCatching { pm?.isPowerSaveMode == true }.getOrDefault(false)
+        val summary = if (problems.isEmpty()) {
+            engine.translate("rel.all_ok")
+        } else {
+            engine.translatePlural("rel.problems", problems.size.toLong())
+        }
+
+        return Report(
+            checks = rows,
+            problemCount = problems.size,
+            hasCriticalProblem = firstCrit != null,
+            firstCritical = firstCrit,
+            isPowerSaveMode = powerSave,
+            summaryText = summary
+        )
+    }
+
     fun bucketName(bucket: Int): String = when (bucket) {
         5 -> "exempted"
         UsageStatsManager.STANDBY_BUCKET_ACTIVE -> "active"
@@ -38,54 +166,67 @@ object Reliability {
         else -> "unknown"
     }
 
-    fun canScheduleExactAlarms(context: Context): Boolean =
-        context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+    fun canScheduleExactAlarms(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            context.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() ?: true
+        } else {
+            true
+        }
+    }
 
-    fun canUseFullScreenIntent(context: Context): Boolean =
-        context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
+    fun canUseFullScreenIntent(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            context.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() ?: true
+        } else {
+            true
+        }
+    }
 
-    /** Benachrichtigungen der App insgesamt an (ab 13 = POST_NOTIFICATIONS erteilt). */
     fun appNotificationsEnabled(context: Context): Boolean =
-        context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+        context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() ?: true
 
-    /** Wecker-Kanal nicht auf „aus“ (IMPORTANCE_NONE). Fehlt er noch, legt die App ihn beim ersten Wecker an. */
     fun alarmChannelEnabled(context: Context): Boolean {
         val ch = context.getSystemService(NotificationManager::class.java)
-            .getNotificationChannel(AlarmReceiver.CHANNEL_ID) ?: return true
+            ?.getNotificationChannel(AlarmReceiver.CHANNEL_ID) ?: return true
         return ch.importance != NotificationManager.IMPORTANCE_NONE
     }
 
-    /**
-     * Fehlende Berechtigung für den roten Hinweis über dem Kalender: "exact", "fullscreen" oder "".
-     * (Älteres Format, bleibt für `getAlarmPermissionIssue` erhalten.)
-     */
     fun alarmPermissionIssue(context: Context): String = when {
         !canScheduleExactAlarms(context) -> "exact"
         !canUseFullScreenIntent(context) -> "fullscreen"
         else -> ""
     }
 
-    /**
-     * Alle Prüfpunkte als JSON. Schlägt eine einzelne Abfrage fehl, fehlt nur dieser Schlüssel
-     * (die Oberfläche blendet den Punkt dann aus) – nie eine Ausnahme nach außen.
-     */
     fun statusJson(context: Context): String {
         val o = JSONObject()
         fun put(key: String, value: () -> Any) {
-            try { o.put(key, value()) } catch (e: Exception) {
+            try {
+                o.put(key, value())
+            } catch (e: Exception) {
                 Log.w("SchichtplanAlarm", "Zuverlässigkeit: $key nicht lesbar", e)
             }
         }
         val pm = context.getSystemService(PowerManager::class.java)
-        put("powerSave") { pm.isPowerSaveMode }
-        put("ignoringBatteryOptimizations") { pm.isIgnoringBatteryOptimizations(context.packageName) }
-        put("backgroundRestricted") { context.getSystemService(ActivityManager::class.java).isBackgroundRestricted }
-        try {
-            val bucket = context.getSystemService(UsageStatsManager::class.java).appStandbyBucket
-            o.put("standbyBucket", bucket)
-            o.put("standbyBucketName", bucketName(bucket))
-        } catch (e: Exception) {
-            Log.w("SchichtplanAlarm", "Zuverlässigkeit: Standby-Gruppe nicht lesbar", e)
+        if (pm != null) {
+            put("powerSave") { pm.isPowerSaveMode }
+            put("ignoringBatteryOptimizations") { pm.isIgnoringBatteryOptimizations(context.packageName) }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            put("backgroundRestricted") {
+                context.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted ?: false
+            }
+            try {
+                val usm = context.getSystemService(UsageStatsManager::class.java)
+                if (usm != null) {
+                    val bucket = usm.appStandbyBucket
+                    o.put("standbyBucket", bucket)
+                    o.put("standbyBucketName", bucketName(bucket))
+                }
+            } catch (e: Exception) {
+                Log.w("SchichtplanAlarm", "Zuverlässigkeit: Standby-Gruppe nicht lesbar", e)
+            }
+        } else {
+            o.put("backgroundRestricted", false)
         }
         put("canScheduleExactAlarms") { canScheduleExactAlarms(context) }
         var app: Boolean? = null
@@ -97,11 +238,6 @@ object Reliability {
         return o.toString()
     }
 
-    /**
-     * Öffnet die Systemseite zu [target] (feste Liste, siehe [ReliabilityTargets]). Probiert die
-     * Kandidaten der Reihe nach, zuletzt die App-Details. Unbekanntes Ziel → false, nichts passiert.
-     * Muss auf dem Hauptthread laufen.
-     */
     fun open(activity: Activity, target: String): Boolean {
         val channelOnly = target == "notifications" &&
             runCatching { appNotificationsEnabled(activity) && !alarmChannelEnabled(activity) }.getOrDefault(false)
@@ -114,7 +250,6 @@ object Reliability {
                 activity.startActivity(intent)
                 return true
             } catch (e: Exception) {
-                // ActivityNotFoundException (Hersteller ohne diese Seite) oder SecurityException
                 Log.w("SchichtplanAlarm", "Einstellungsseite ${step.action} nicht verfügbar", e)
             }
         }
@@ -122,14 +257,8 @@ object Reliability {
     }
 }
 
-/**
- * Feste Ziel-Liste für `openSystemSettings` (ohne Android-Klassen außer Konstanten → JVM-Test).
- * KEIN ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS: braucht die gleichnamige Berechtigung, die
- * Google Play nur sehr eingeschränkt erlaubt. Stattdessen die Übersichtsseite der Akku-Optimierung.
- */
 object ReliabilityTargets {
 
-    /** Eine Einstellungsseite: Action + ob `package:<id>` als Data bzw. Paket/Kanal als Extra dazugehört. */
     data class Step(
         val action: String,
         val packageData: Boolean = false,
@@ -139,10 +268,10 @@ object ReliabilityTargets {
 
     val TARGETS = setOf("battery_saver", "app_battery", "battery_optimization", "notifications", "full_screen", "exact_alarm")
 
-    /** Seite „Akkunutzung der App“ (Nicht eingeschränkt/Optimiert/Eingeschränkt) – im SDK versteckt. */
     const val ACTION_APP_BATTERY_USAGE = "android.settings.VIEW_ADVANCED_POWER_USAGE_DETAIL"
+    private const val ACTION_MANAGE_FULL_SCREEN = "android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT"
+    private const val ACTION_REQUEST_EXACT_ALARM = "android.settings.REQUEST_SCHEDULE_EXACT_ALARM"
 
-    /** Altes Format von `openAlarmPermissionSettings` → Ziel. */
     fun fromPermissionIssue(issue: String): String? = when (issue) {
         "exact" -> "exact_alarm"
         "fullscreen" -> "full_screen"
@@ -152,11 +281,6 @@ object ReliabilityTargets {
     private val APP_DETAILS = Step(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageData = true)
     private val APP_NOTIFICATIONS = Step(Settings.ACTION_APP_NOTIFICATION_SETTINGS, packageExtra = true)
 
-    /**
-     * Kandidaten für [target] in dieser Reihenfolge, letzter Rückfall immer die App-Details.
-     * [channelOnly] = App-Benachrichtigungen an, nur der Wecker-Kanal aus → direkt die Kanal-Seite.
-     * Unbekanntes Ziel → leere Liste.
-     */
     fun steps(target: String, channelOnly: Boolean = false): List<Step> = when (target) {
         "battery_saver" -> listOf(
             Step(Settings.ACTION_BATTERY_SAVER_SETTINGS),
@@ -176,11 +300,11 @@ object ReliabilityTargets {
             Step(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS, packageExtra = true, channelExtra = true)
         ) else emptyList()) + listOf(APP_NOTIFICATIONS, APP_DETAILS)
         "full_screen" -> listOf(
-            Step(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, packageData = true),
+            Step(ACTION_MANAGE_FULL_SCREEN, packageData = true),
             APP_DETAILS
         )
         "exact_alarm" -> listOf(
-            Step(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, packageData = true),
+            Step(ACTION_REQUEST_EXACT_ALARM, packageData = true),
             APP_DETAILS
         )
         else -> emptyList()

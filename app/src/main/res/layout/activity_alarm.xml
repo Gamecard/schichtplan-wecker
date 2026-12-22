@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/alarm_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#12131A"
+    android:gravity="center"
+    android:orientation="vertical"
+    android:paddingHorizontal="36dp"
+    tools:ignore="Overdraw">
+
+    <!-- Klassisches Wecker-Symbol -->
+    <TextView
+        android:id="@+id/alarm_classic_icon"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="⏰"
+        android:textSize="64sp"
+        tools:ignore="HardcodedText" />
+
+    <!-- Anime-Maskottchen „Weckerchen“ (nur im Anime-Design sichtbar) -->
+    <ImageView
+        android:id="@+id/alarm_anime_mascot"
+        android:layout_width="192dp"
+        android:layout_height="180dp"
+        android:contentDescription="@null"
+        android:src="@drawable/mascot_excited"
+        android:visibility="gone" />
+
+    <TextClock
+        android:id="@+id/alarm_clock_text"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:format12Hour="HH:mm"
+        android:format24Hour="HH:mm"
+        android:textColor="#B8C5FF"
+        android:textSize="56sp" />
+
+    <TextView
+        android:id="@+id/alarm_message"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:gravity="center"
+        android:paddingHorizontal="18dp"
+        android:paddingVertical="10dp"
+        android:textColor="#8F909A"
+        android:textSize="16sp" />
+
+    <Button
+        android:id="@+id/alarm_btn_dismiss"
+        android:layout_width="136dp"
+        android:layout_height="136dp"
+        android:layout_marginTop="40dp"
+        android:background="@drawable/bg_alarm_dismiss_classic"
+        android:stateListAnimator="@null"
+        android:textAllCaps="true"
+        android:textColor="#FFFFFF"
+        android:textSize="20sp"
+        android:textStyle="bold" />
+
+    <Button
+        android:id="@+id/alarm_btn_snooze"
+        android:layout_width="220dp"
+        android:layout_height="52dp"
+        android:layout_marginTop="18dp"
+        android:background="@drawable/bg_alarm_snooze_classic"
+        android:stateListAnimator="@null"
+        android:textAllCaps="false"
+        android:textColor="#B8C5FF"
+        android:textSize="14sp" />
+
+</LinearLayout>

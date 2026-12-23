@@ -89,14 +89,15 @@ object Reliability {
             )
         }
 
-        // 4. Vollbild-Wecker über Sperrbildschirm (ab Android 14 / API 34 umschaltbar)
+        // 4. Vollbild-Wecker über Sperrbildschirm (ab Android 14 / API 34 umschaltbar;
+        //    auf Android 15/16+ wegen Audio-Hardening kritisch für eigene Klingeltöne & Sperrbildschirm)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val fsOk = canUseFullScreenIntent(context)
             rows.add(
                 CheckRow(
                     id = "fullscreen",
                     isGood = fsOk,
-                    level = Level.WARN,
+                    level = Level.CRIT,
                     text = engine.translate(if (fsOk) "rel.fullscreen_ok" else "rel.fullscreen_bad"),
                     target = "full_screen"
                 )
@@ -186,9 +187,12 @@ object Reliability {
         context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() ?: true
 
     fun alarmChannelEnabled(context: Context): Boolean {
-        val ch = context.getSystemService(NotificationManager::class.java)
-            ?.getNotificationChannel(AlarmReceiver.CHANNEL_ID) ?: return true
-        return ch.importance != NotificationManager.IMPORTANCE_NONE
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return true
+        val silentOk = nm.getNotificationChannel(AlarmReceiver.CHANNEL_ID)
+            ?.let { it.importance != NotificationManager.IMPORTANCE_NONE } ?: true
+        val audibleOk = nm.getNotificationChannel(AlarmReceiver.AUDIBLE_CHANNEL_ID)
+            ?.let { it.importance != NotificationManager.IMPORTANCE_NONE } ?: true
+        return silentOk && audibleOk
     }
 
     fun alarmPermissionIssue(context: Context): String = when {

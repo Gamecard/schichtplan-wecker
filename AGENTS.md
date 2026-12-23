@@ -51,6 +51,7 @@
   - Foreground-Service (`mediaPlayback`), hält `PARTIAL_WAKE_LOCK`, Auto-Dismiss nach 15 Minuten.
   - Notification-Kanal `schichtplan_alarm_v4` bleibt lautlos (kein Kanal-Sound/Vibration, aber **kein** `setSilent(true)` setzen, damit Heads-up auf entsperrtem Gerät erscheint); jeder Alarm erhält eine eigene `notificationId`.
   - Audio nutzt `AudioAttributes.USAGE_ALARM` mit `OnErrorListener`-Fallback-Kette (eigener Ton → Standard-Weckton → Klingelton → Benachrichtigungston) und Audio-Hardening-Handshake (`onAlarmScreenVisible()`, Fallback nach 1,5 s).
+  - Kann `AlarmActivity` auf Android 15/16+ (API 35+) nicht sichtbar werden (z. B. `USE_FULL_SCREEN_INTENT` nach APK-Installation verweigert, Schlafenszeitmodus oder Handy in einer anderen App entsperrt), schaltet `AlarmService` nach 1,5 s automatisch auf den hörbaren Fallback-Kanal `schichtplan_alarm_audible_v1` mit `Notification.FLAG_INSISTENT` um, sodass `SystemUI` den Weckton ohne `AudioHardening`-Stummschaltung in Dauerschleife abspielt (und beim Öffnen von `AlarmActivity` nahtlos an den `MediaPlayer` übergibt).
 - **Sperrbildschirm (`AlarmActivity.kt`):**
   - Ab API 27 (`Build.VERSION_CODES.O_MR1`): `setShowWhenLocked(true)` + `setTurnScreenOn(true)` + `KeyguardManager.requestDismissKeyguard(...)`.
   - Auf API 26 (Android 8.0): Window-Flag-Fallback (`FLAG_SHOW_WHEN_LOCKED`, `FLAG_TURN_SCREEN_ON`, `FLAG_DISMISS_KEYGUARD`) + `FLAG_KEEP_SCREEN_ON`.

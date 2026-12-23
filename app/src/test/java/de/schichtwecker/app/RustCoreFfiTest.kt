@@ -119,4 +119,22 @@ class RustCoreFfiTest {
         val allVm = engine.getAllAlarmsView(nowMs, tz)
         assertTrue(allVm.groups.isNotEmpty())
     }
+
+    @Test
+    fun uniffi_fresh_install_without_wizard_initializes_start_date_and_schedules_alarm() {
+        val engine = SchichtplanEngine.newInMemory("de")
+        val nowMs = Instant.parse("2026-12-22T18:30:00Z").toEpochMilli()
+
+        // Neuinstallation (keine v1-Altdaten) + Assistent übersprungen:
+        engine.migrateFromV1(null, null, null, null, null, null, null, nowMs, "Europe/Berlin")
+        engine.markWizardSeen()
+        assertEquals(LocalDate(2026, 12u, 21u), engine.getState().startDate)
+
+        // Schichtrhythmus + Frühschicht-Wecker direkt eintragen (inkl. festem GMT-Offset-Fallback):
+        engine.setPattern(1u, List(7) { ShiftType.EARLY }, repeat = true)
+        engine.setShiftAlarm(ShiftType.EARLY, enabled = true, time = WallTime(5u, 30u))
+        val next = engine.computeNextAlarm(nowMs, "GMT+01:00")
+        assertNotNull(next)
+        assertEquals("shift-2026-12-23-t2", next!!.alarmKey)
+    }
 }

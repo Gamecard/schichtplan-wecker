@@ -33,6 +33,13 @@ object CoreHolder {
 
     private fun createEngine(app: Context): SchichtplanEngine {
         val deviceProtected = app.createDeviceProtectedStorageContext()
+        // JNA greift beim Laden auf `jna.tmpdir` (sonst `java.io.tmpdir` im Credential-Encrypted
+        // Storage) zu – im Direct-Boot-Modus vor der ersten PIN-Eingabe existiert nur `deviceProtected.cacheDir`.
+        runCatching {
+            val dpCache = deviceProtected.cacheDir
+            if (!dpCache.exists()) dpCache.mkdirs()
+            System.setProperty("jna.tmpdir", dpCache.absolutePath)
+        }
         val storageDir = deviceProtected.filesDir.absolutePath
         val systemTag = Locale.getDefault().toLanguageTag()
         return SchichtplanEngine.open(storageDir, systemTag)

@@ -1,5 +1,6 @@
 package de.schichtwecker.app
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -58,7 +59,7 @@ class AlarmService : Service() {
 
         /** Vom Wecker-Bildschirm (`AlarmActivity.onResume`) aufgerufen, sobald er sichtbar ist (Android-16-Audio-Härtung). */
         fun onAlarmScreenVisible() {
-            instance?.startSoundIfPending()
+            instance?.handleAlarmScreenVisible()
         }
 
         private val _ringing = MutableStateFlow<Ringing?>(null)
@@ -89,6 +90,7 @@ class AlarmService : Service() {
     private var mediaPlayer: MediaPlayer? = null
     private var focusRequest: AudioFocusRequest? = null
     private var soundPending = false
+    private var usingAudibleChannelFallback = false
     private val soundFallback = Runnable { startSoundIfPending() }
     private var vibrator: Vibrator? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -140,31 +142,11 @@ class AlarmService : Service() {
 
     private fun start(spec: Ringing) {
         AlarmReceiver.ensureNotificationChannel(this)
-        val previousId = notificationId
-        notificationCounter = (notificationCounter + 1) % 1000
-        notificationId = NOTIFICATION_ID_BASE + notificationCounter
-
-        val notification = buildNotification(spec.message, spec.snoozeMinutes)
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    notificationId,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-                )
-            } else {
-                startForeground(notificationId, notification)
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "startForeground fehlgeschlagen", e)
-        }
-
-        if (previousId != notificationId) {
-            getSystemService(NotificationManager::class.java)?.cancel(previousId)
-        }
-
         stopSound()
+        usingAudibleChannelFallback = false
         _ringing.value = spec
+
+        postForegroundNotification(spec, audibleFallback = false)
 
         if (wakeLock?.isHeld != true) {
             wakeLock = getSystemService(PowerManager::class.java)
@@ -184,10 +166,50 @@ class AlarmService : Service() {
 
         if (!spec.vibrateOnly) {
             soundPending = true
-            handler.postDelayed(soundFallback, SOUND_FALLBACK_MS)
-            if (_ringing.value != null && AlarmActivity.isVisible) {
+            if (AlarmActivity.isVisible) {
                 startSoundIfPending()
+            } else {
+                handler.postDelayed(soundFallback, SOUND_FALLBACK_MS)
             }
+        }
+    }
+
+    private fun postForegroundNotification(spec: Ringing, audibleFallback: Boolean) {
+        val previousId = notificationId
+        notificationCounter = (notificationCounter + 1) % 1000
+        notificationId = NOTIFICATION_ID_BASE + notificationCounter
+
+        val notification = buildNotification(spec.message, spec.snoozeMinutes, audibleFallback)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    notificationId,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+            } else {
+                startForeground(notificationId, notification)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "startForeground fehlgeschlagen", e)
+        }
+
+        if (previousId != notificationId) {
+            getSystemService(NotificationManager::class.java)?.cancel(previousId)
+        }
+    }
+
+    private fun handleAlarmScreenVisible() {
+        val current = _ringing.value ?: return
+        if (soundPending) {
+            startSoundIfPending()
+        } else if (usingAudibleChannelFallback && !current.vibrateOnly && mediaPlayer == null) {
+            // Nutzer hat die Benachrichtigung geöffnet -> AlarmActivity ist jetzt im Vordergrund:
+            // SystemUI-Fallbackton ablösen und auf eigenen MediaPlayer (inkl. eigenem Klingelton) wechseln.
+            usingAudibleChannelFallback = false
+            postForegroundNotification(current, audibleFallback = false)
+            requestAlarmFocus()
+            startSound(soundCandidates(current.ringtoneUri), current.risingVolume)
         }
     }
 
@@ -196,8 +218,30 @@ class AlarmService : Service() {
         if (!soundPending) return
         soundPending = false
         handler.removeCallbacks(soundFallback)
+
+        // Android 15/16+ Audio-Hardening schaltet `MediaPlayer` im Hintergrund stumm, wenn
+        // `AlarmActivity` nicht sichtbar werden konnte (z. B. `USE_FULL_SCREEN_INTENT` verweigert,
+        // Schlafenszeitmodus oder Handy entsperrt in anderer App). Über den hörbaren System-Kanal
+        // mit `FLAG_INSISTENT` spielt `SystemUI` den Weckton zuverlässig in Dauerschleife ab.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM &&
+            !AlarmActivity.isVisible &&
+            canUseAudibleNotificationFallback()
+        ) {
+            Log.i(TAG, "AlarmActivity nicht sichtbar – starte AudioHardening-sicheren SystemUI-Weckton")
+            usingAudibleChannelFallback = true
+            postForegroundNotification(current, audibleFallback = true)
+            return
+        }
+
         requestAlarmFocus()
         startSound(soundCandidates(current.ringtoneUri), current.risingVolume)
+    }
+
+    private fun canUseAudibleNotificationFallback(): Boolean {
+        val nm = getSystemService(NotificationManager::class.java) ?: return false
+        if (!nm.areNotificationsEnabled()) return false
+        val ch = nm.getNotificationChannel(AlarmReceiver.AUDIBLE_CHANNEL_ID) ?: return false
+        return ch.importance != NotificationManager.IMPORTANCE_NONE && ch.sound != null
     }
 
     private fun requestAlarmFocus() {
@@ -262,7 +306,11 @@ class AlarmService : Service() {
     private fun alarmActivityIntent() = Intent(this, AlarmActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
-    private fun buildNotification(message: String, snoozeMinutes: Int): android.app.Notification {
+    private fun buildNotification(
+        message: String,
+        snoozeMinutes: Int,
+        audibleFallback: Boolean = false
+    ): Notification {
         val fullScreen = PendingIntent.getActivity(
             this,
             NOTIFICATION_ID_BASE,
@@ -287,7 +335,13 @@ class AlarmService : Service() {
             Triple("⏰ Schicht-Wecker", "Aus", "Schlummern $snoozeMinutes Min.")
         }
 
-        return NotificationCompat.Builder(this, AlarmReceiver.CHANNEL_ID)
+        val channelId = if (audibleFallback) {
+            AlarmReceiver.AUDIBLE_CHANNEL_ID
+        } else {
+            AlarmReceiver.CHANNEL_ID
+        }
+
+        return NotificationCompat.Builder(this, channelId)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(title)
             .setContentText(message)
@@ -297,10 +351,16 @@ class AlarmService : Service() {
             .setFullScreenIntent(fullScreen, true)
             .setContentIntent(fullScreen)
             .setOngoing(true)
+            .setOnlyAlertOnce(!audibleFallback)
             .addAction(0, dismissTxt, servicePi(ACTION_DISMISS, 1))
             .addAction(0, snoozeTxt, servicePi(ACTION_SNOOZE, 2))
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
+            .apply {
+                if (audibleFallback) {
+                    flags = flags or Notification.FLAG_INSISTENT
+                }
+            }
     }
 
     private fun createPlayer(uri: Uri, rising: Boolean, onFailed: () -> Unit): MediaPlayer {
@@ -414,6 +474,7 @@ class AlarmService : Service() {
         }
         vibrator = null
         soundPending = false
+        usingAudibleChannelFallback = false
         abandonAlarmFocus()
     }
 }

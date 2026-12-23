@@ -17,11 +17,53 @@ pub struct ResolvedWallClock {
     pub dst_resolution: DstResolution,
 }
 
-/// Parst eine IANA-Zeitzonenkennung (z. B. `"Europe/Berlin"` aus `TimeZone.getDefault().id`).
+/// Parst eine IANA-Zeitzonenkennung (z. B. `"Europe/Berlin"` aus `TimeZone.getDefault().id`)
+/// inklusive Fallback für feste Android-Offset-Kennungen wie `"GMT+01:00"` oder `"UTC-05:00"`.
 pub fn parse_tz(tz_id: &str) -> Result<Tz, CoreError> {
-    tz_id.trim().parse::<Tz>().map_err(|_| CoreError::InvalidTimeZone {
+    let trimmed = tz_id.trim();
+    if let Ok(tz) = trimmed.parse::<Tz>() {
+        return Ok(tz);
+    }
+    if let Some(etc_tz) = parse_fixed_gmt_offset_tz(trimmed) {
+        return Ok(etc_tz);
+    }
+    Err(CoreError::InvalidTimeZone {
         tz_id: tz_id.to_string(),
     })
+}
+
+fn parse_fixed_gmt_offset_tz(raw: &str) -> Option<Tz> {
+    let rest = raw
+        .strip_prefix("GMT")
+        .or_else(|| raw.strip_prefix("UTC"))?;
+    if rest.is_empty() {
+        return Some(chrono_tz::Etc::GMT);
+    }
+    let sign = rest.as_bytes().first().copied()?;
+    if sign != b'+' && sign != b'-' {
+        return None;
+    }
+    let digits = &rest[1..];
+    let (h_str, m_str) = match digits.split_once(':') {
+        Some((h, m)) => (h, m),
+        None if digits.len() == 4 => (&digits[..2], &digits[2..]),
+        None => (digits, "00"),
+    };
+    let hours: u8 = h_str.parse().ok()?;
+    let mins: u8 = m_str.parse().ok()?;
+    if mins != 0 {
+        return None;
+    }
+    if hours == 0 {
+        return Some(chrono_tz::Etc::GMT);
+    }
+    // POSIX/IANA-Konvention: Etc/GMT-1 entspricht UTC+01:00, Etc/GMT+5 entspricht UTC-05:00.
+    let posix_name = if sign == b'+' {
+        format!("Etc/GMT-{hours}")
+    } else {
+        format!("Etc/GMT+{hours}")
+    };
+    posix_name.parse::<Tz>().ok()
 }
 
 /// Rechnet ein lokales Wanduhr-Datum + Uhrzeit in der gegebenen IANA-Zeitzone

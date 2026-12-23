@@ -91,6 +91,9 @@ class MainActivity : ComponentActivity() {
     /** Vorgemerkter Text für System-Dateidialog (`CreateDocument`), überlebt Activity-Neuerzeugung. */
     private var pendingExportText: String? = null
 
+    /** Verhindert doppelte Vollbild-Wecker-Dialoge innerhalb derselben Sitzung. */
+    private var fullScreenPromptShown: Boolean = false
+
     private fun engine(): SchichtplanEngine = CoreHolder.get(this)
     private fun tzId(): String = TimeZone.getDefault().id
     private fun nowMs(): Long = System.currentTimeMillis()
@@ -123,7 +126,9 @@ class MainActivity : ComponentActivity() {
     private val notifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) {
-        checkFullScreenIntentPermission()
+        if (!::overlays.isInitialized || !overlays.isWizardOpen) {
+            checkFullScreenIntentPermission()
+        }
         refreshAllVisible()
     }
 
@@ -252,15 +257,17 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, backCallback)
         wireStaticControls()
 
-        // Initialisiert Migration & synchronisiert den einen setAlarmClock()-Wecker
+        // Kanäle sofort beim App-Start anlegen & den einen setAlarmClock()-Wecker synchronisieren
+        runCatching { AlarmReceiver.ensureNotificationChannel(this) }
         AlarmCoordinator.syncNextAlarm(this)
-        requestInitialPermissions()
 
+        val openInitialWizard = savedInstanceState == null && !engine().getState().wizardDone
         switchTab(activeTab)
 
-        if (savedInstanceState == null && !engine().getState().wizardDone) {
+        if (openInitialWizard) {
             overlays.openWizard()
         }
+        requestInitialPermissions(promptFullScreenNow = !openInitialWizard)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -475,9 +482,10 @@ class MainActivity : ComponentActivity() {
         val relReport = Reliability.evaluateReport(this, eng)
         val permIssue = Reliability.alarmPermissionIssue(this)
         when {
-            permIssue == "exact" -> {
+            permIssue == "exact" || AlarmCoordinator.lastArmFailed -> {
                 p.planPermWarnBox.visibility = View.VISIBLE
-                p.planPermWarnText.text = "⚠️ ${eng.translate("perm.exact")}"
+                val warnKey = if (permIssue == "exact") "perm.exact" else "sheet.set_failed"
+                p.planPermWarnText.text = "⚠️ ${eng.translate(warnKey)}"
                 p.planPermFixBtn.text = eng.translate("perm.allow")
                 p.planPermFixBtn.setOnClickListener { Reliability.open(this, "exact_alarm") }
             }
@@ -486,16 +494,7 @@ class MainActivity : ComponentActivity() {
                 p.planPermWarnBox.visibility = View.VISIBLE
                 p.planPermWarnText.text = "⚠️ ${crit.text}"
                 p.planPermFixBtn.text = eng.translate("rel.open")
-                p.planPermFixBtn.setOnClickListener {
-                    if (crit.id == "notifications" &&
-                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                        ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                    ) {
-                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else {
-                        Reliability.open(this, crit.target)
-                    }
-                }
+                p.planPermFixBtn.setOnClickListener { fixReliabilityCheck(crit) }
             }
             permIssue == "fullscreen" -> {
                 p.planPermWarnBox.visibility = View.VISIBLE
@@ -1148,7 +1147,7 @@ class MainActivity : ComponentActivity() {
                 override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
                     if (!kwReady) return
                     val newKw = (pos + 1).toUByte()
-                    if (newKw != vm.isoWeek) {
+                    if (newKw != vm.isoWeek || eng.getState().startDate == null) {
                         val monday = eng.setStartIsoWeek(vm.isoYear, newKw)
                         viewYear = monday.year
                         viewMonth = monday.month.toInt()
@@ -1161,7 +1160,7 @@ class MainActivity : ComponentActivity() {
                 override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
                     if (!kwReady) return
                     val newY = years[pos]
-                    if (newY != vm.isoYear) {
+                    if (newY != vm.isoYear || eng.getState().startDate == null) {
                         val maxW = eng.getIsoWeeksInYear(newY)
                         val monday = eng.setStartIsoWeek(newY, vm.isoWeek.coerceAtMost(maxW))
                         viewYear = monday.year
@@ -1492,24 +1491,40 @@ class MainActivity : ComponentActivity() {
                 .show()
         }
 
-        val verName = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "2.0.0"
+        val verName = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "2.0.1"
         s.appVersionFooter.text = "Schichtwecker $verName"
     }
 
     // ── Datei- & Berechtigungs-Helfer ─────────────────────────────────────
 
-    private fun requestInitialPermissions() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+    fun fixReliabilityCheck(chk: Reliability.CheckRow) {
+        if (chk.id == "notifications" &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
+            Reliability.open(this, chk.target)
+        }
+    }
+
+    fun onWizardClosed() {
+        checkFullScreenIntentPermission()
+    }
+
+    private fun requestInitialPermissions(promptFullScreenNow: Boolean = true) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else if (promptFullScreenNow) {
             checkFullScreenIntentPermission()
         }
     }
 
     private fun checkFullScreenIntentPermission() {
-        if (!Reliability.canUseFullScreenIntent(this)) {
+        if (!fullScreenPromptShown && !Reliability.canUseFullScreenIntent(this)) {
+            fullScreenPromptShown = true
             val eng = engine()
             AlertDialog.Builder(this)
                 .setTitle(eng.translate("native.fullscreen.title"))

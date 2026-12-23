@@ -494,6 +494,18 @@ pub fn run_v1_migration(
         }
     }
 
+    // Bei Neuinstallation (kein legacy_app_state) oder leerem v1-startDate immer mit der
+    // aktuellen Woche initialisieren (wie S.startDate = todayYmd() in v1.21), damit ein
+    // übersprungener Einrichtungs-Assistent niemals start_date == None hinterlässt.
+    if state.start_date.is_none() {
+        let today = crate::time_tz::local_date_at(now_utc_ms, tz);
+        let initial_start = match state.start_mode {
+            StartMode::IsoWeek => LocalDate::from_naive(crate::time_tz::monday_of_week(today)),
+            StartMode::ExactDate => LocalDate::from_naive(today),
+        };
+        state.start_date = Some(initial_start);
+    }
+
     report.legacy_request_codes_to_cancel = rc_set.into_iter().collect();
     state.migrated_from_v1 = true;
     Ok(report)

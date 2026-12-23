@@ -61,6 +61,9 @@ class OverlayController(
     private var wizardDraft: WizardDraft? = null
     private var wizardStep: Int = 0
 
+    val isWizardOpen: Boolean
+        get() = wizardBinding != null
+
     private var licensesBinding: OverlayLicensesBinding? = null
 
     private fun engine(): SchichtplanEngine = CoreHolder.get(activity)
@@ -853,6 +856,50 @@ class OverlayController(
                     setTextColor(ContextCompat.getColor(ctx, R.color.primary))
                 })
 
+                // Kritische Berechtigungen (z. B. Benachrichtigungen / Vollbild-Wecker auf Android 14–16+)
+                // direkt im Abschluss-Schritt sichtbar und per 1-Tap freischaltbar machen:
+                val relReport = Reliability.evaluateReport(activity, eng)
+                val critChecks = relReport.checks.filter { !it.isGood && it.level == Reliability.Level.CRIT }
+                if (critChecks.isNotEmpty()) {
+                    val warnBox = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setBackgroundResource(R.drawable.bg_btn_danger)
+                        setPadding(UiStyles.dp(ctx, 14), UiStyles.dp(ctx, 12), UiStyles.dp(ctx, 14), UiStyles.dp(ctx, 12))
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { topMargin = UiStyles.dp(ctx, 10) }
+                    }
+                    warnBox.addView(TextView(ctx).apply {
+                        text = "⚠️ ${relReport.summaryText}"
+                        textSize = 13f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(ContextCompat.getColor(ctx, R.color.on_danger_container))
+                    })
+                    for (chk in critChecks) {
+                        val row = LinearLayout(ctx).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            setPadding(0, UiStyles.dp(ctx, 8), 0, 0)
+                        }
+                        row.addView(TextView(ctx).apply {
+                            text = chk.text
+                            textSize = 12f
+                            setTextColor(ContextCompat.getColor(ctx, R.color.on_danger_container))
+                            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                        })
+                        row.addView(makeChipButton(eng.translate("rel.open"), false).apply {
+                            layoutParams = LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.WRAP_CONTENT,
+                                UiStyles.dp(ctx, 34)
+                            ).apply { marginStart = UiStyles.dp(ctx, 8) }
+                            setOnClickListener { activity.fixReliabilityCheck(chk) }
+                        })
+                        warnBox.addView(row)
+                    }
+                    b.wizardBodyContainer.addView(warnBox)
+                }
+
                 val sumBox = LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
                     setBackgroundResource(R.drawable.bg_card)
@@ -928,13 +975,18 @@ class OverlayController(
     }
 
     fun closeWizard(markSeen: Boolean) {
-        if (markSeen) {
-            runCatching { engine().markWizardSeen() }
-        }
+        val wasOpen = wizardBinding != null
         wizardBinding?.let { overlayHost.removeView(it.root) }
         wizardBinding = null
         wizardDraft = null
         updateHostVisibility()
+        if (markSeen) {
+            runCatching { engine().markWizardSeen() }
+            onStateMutated()
+            if (wasOpen) {
+                activity.onWizardClosed()
+            }
+        }
     }
 
     // ========================================================================

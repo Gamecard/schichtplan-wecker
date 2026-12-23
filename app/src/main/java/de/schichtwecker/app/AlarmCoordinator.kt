@@ -32,6 +32,11 @@ object AlarmCoordinator {
     const val TEST_ALARM_REQUEST_CODE = 200_002
     const val TEST_ALARM_KEY = "test-alarm"
 
+    /** `true`, falls der letzte Versuch, einen fälligen Wecker per `setAlarmClock()` zu registrieren, scheiterte. */
+    @Volatile
+    var lastArmFailed: Boolean = false
+        private set
+
     /**
      * Berechnet den nächsten fälligen Weckzeitpunkt im Rust-Core und übergibt ihn an
      * `AlarmManager.setAlarmClock()` (bzw. entfernt den System-Wecker, wenn keiner ansteht).
@@ -46,7 +51,7 @@ object AlarmCoordinator {
         if (!engine.getState().migratedFromV1) {
             val fallback = LegacyMigrator.peekLockedLegacyAlarm(app, nowMs)
             if (fallback != null) {
-                armRawSystemAlarm(
+                val ok = armRawSystemAlarm(
                     context = app,
                     requestCode = SINGLE_ALARM_REQUEST_CODE,
                     triggerUtcMs = fallback.triggerUtcMs,
@@ -57,18 +62,22 @@ object AlarmCoordinator {
                     vibrateOnly = false,
                     ringtoneUri = null
                 )
+                lastArmFailed = !ok
             }
             return null
         }
 
         val tzId = TimeZone.getDefault().id
+        var computeFailed = false
         val next = try {
             engine.computeNextAlarm(nowMs, tzId)
         } catch (e: Exception) {
             Log.e(TAG, "computeNextAlarm fehlgeschlagen (tz=$tzId)", e)
+            computeFailed = true
             null
         }
-        armOrCancel(app, next)
+        val armed = armOrCancel(app, next)
+        lastArmFailed = computeFailed || (next != null && !armed)
         ShiftWidget.refresh(app)
         return next
     }
@@ -88,13 +97,16 @@ object AlarmCoordinator {
         }
         val tzId = TimeZone.getDefault().id
         val nowMs = System.currentTimeMillis()
+        var computeFailed = false
         val next = try {
             engine.acknowledgeAlarmFired(firedKey, nowMs, tzId)
         } catch (e: Exception) {
             Log.e(TAG, "acknowledgeAlarmFired fehlgeschlagen für $firedKey", e)
+            computeFailed = true
             null
         }
-        armOrCancel(app, next)
+        val armed = armOrCancel(app, next)
+        lastArmFailed = computeFailed || (next != null && !armed)
         ShiftWidget.refresh(app)
     }
 
@@ -108,10 +120,12 @@ object AlarmCoordinator {
         return try {
             val next = engine.scheduleSnooze(sourceKey, message, nowMs, tzId)
             val ok = armOrCancel(app, next)
+            lastArmFailed = !ok
             ShiftWidget.refresh(app)
             ok
         } catch (e: Exception) {
             Log.e(TAG, "scheduleSnooze fehlgeschlagen für $sourceKey", e)
+            lastArmFailed = true
             false
         }
     }
@@ -141,6 +155,7 @@ object AlarmCoordinator {
         val app = context.applicationContext
         cancelByRequestCode(app, SINGLE_ALARM_REQUEST_CODE)
         cancelByRequestCode(app, TEST_ALARM_REQUEST_CODE)
+        lastArmFailed = false
     }
 
     private fun armOrCancel(app: Context, spec: NextAlarmSpec?): Boolean {

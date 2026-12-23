@@ -74,6 +74,33 @@ pub struct SchichtplanEngine {
     inner: RwLock<EngineInner>,
 }
 
+impl SchichtplanEngine {
+    /// Stellt sicher, dass `start_date` niemals unbeabsichtigt `None` bleibt (z. B. nach
+    /// Überspringen des Einrichtungs-Assistenten oder beim Update einer betroffenen v2.0.0-Installation).
+    fn ensure_start_date(&self, now_utc_ms: i64, tz: chrono_tz::Tz) {
+        let missing = self
+            .inner
+            .read()
+            .expect("RwLock vergiftet")
+            .state
+            .start_date
+            .is_none();
+        if !missing {
+            return;
+        }
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        if guard.state.start_date.is_none() {
+            let today = local_date_at(now_utc_ms, tz);
+            let initial = match guard.state.start_mode {
+                StartMode::IsoWeek => LocalDate::from_naive(monday_of_week(today)),
+                StartMode::ExactDate => LocalDate::from_naive(today),
+            };
+            guard.state.start_date = Some(initial);
+            let _ = persist_state_atomic(&self.paths, &guard.state);
+        }
+    }
+}
+
 #[uniffi::export]
 impl SchichtplanEngine {
     /// Öffnet oder initialisiert die Engine im angegebenen Verzeichnis.
@@ -129,6 +156,7 @@ impl SchichtplanEngine {
         tz_id: String,
     ) -> Result<Option<NextAlarmSpec>, CoreError> {
         let tz = parse_tz(&tz_id)?;
+        self.ensure_start_date(now_utc_ms, tz);
         let guard = self.inner.read().expect("RwLock vergiftet");
         let tr = guard.translator();
         if let Some(first) =
@@ -151,6 +179,7 @@ impl SchichtplanEngine {
         horizon_days: u16,
     ) -> Result<Vec<NextAlarmSpec>, CoreError> {
         let tz = parse_tz(&tz_id)?;
+        self.ensure_start_date(now_utc_ms, tz);
         let guard = self.inner.read().expect("RwLock vergiftet");
         let tr = guard.translator();
         Ok(collect_upcoming_alarms(
@@ -618,6 +647,7 @@ impl SchichtplanEngine {
         tz_id: String,
     ) -> Result<String, CoreError> {
         let tz = parse_tz(&tz_id)?;
+        self.ensure_start_date(now_utc_ms, tz);
         let mut guard = self.inner.write().expect("RwLock vergiftet");
         if let Some(mut rule) = guard.state.rule_for_shift(shift) {
             rule.enabled = enabled;
@@ -690,6 +720,7 @@ impl SchichtplanEngine {
         tz_id: String,
     ) -> Result<PlanTabView, CoreError> {
         let tz = parse_tz(&tz_id)?;
+        self.ensure_start_date(now_utc_ms, tz);
         let guard = self.inner.read().expect("RwLock vergiftet");
         let tr = guard.translator();
         ui_views::build_plan_tab_view(&guard.state, year, month, now_utc_ms, tz, &tr)
@@ -701,6 +732,7 @@ impl SchichtplanEngine {
         tz_id: String,
     ) -> Result<AllAlarmsView, CoreError> {
         let tz = parse_tz(&tz_id)?;
+        self.ensure_start_date(now_utc_ms, tz);
         let guard = self.inner.read().expect("RwLock vergiftet");
         let tr = guard.translator();
         Ok(ui_views::build_all_alarms_view(
@@ -718,6 +750,7 @@ impl SchichtplanEngine {
         tz_id: String,
     ) -> Result<DaySheetView, CoreError> {
         let tz = parse_tz(&tz_id)?;
+        self.ensure_start_date(now_utc_ms, tz);
         let guard = self.inner.read().expect("RwLock vergiftet");
         let tr = guard.translator();
         ui_views::build_day_sheet_view(&guard.state, date, now_utc_ms, tz, &tr)
@@ -729,6 +762,7 @@ impl SchichtplanEngine {
         tz_id: String,
     ) -> Result<WeckerTabView, CoreError> {
         let tz = parse_tz(&tz_id)?;
+        self.ensure_start_date(now_utc_ms, tz);
         let guard = self.inner.read().expect("RwLock vergiftet");
         let tr = guard.translator();
         Ok(ui_views::build_wecker_tab_view(
@@ -745,6 +779,7 @@ impl SchichtplanEngine {
         tz_id: String,
     ) -> Result<SchichtTabView, CoreError> {
         let tz = parse_tz(&tz_id)?;
+        self.ensure_start_date(now_utc_ms, tz);
         let guard = self.inner.read().expect("RwLock vergiftet");
         let tr = guard.translator();
         Ok(ui_views::build_schicht_tab_view(
@@ -839,6 +874,7 @@ impl SchichtplanEngine {
         tz_id: String,
     ) -> Result<MonthCalendarView, CoreError> {
         let tz = parse_tz(&tz_id)?;
+        self.ensure_start_date(now_utc_ms, tz);
         let guard = self.inner.read().expect("RwLock vergiftet");
         let tr = guard.translator();
         build_month_calendar(&guard.state, year, month, now_utc_ms, tz, &tr)
@@ -857,6 +893,7 @@ impl SchichtplanEngine {
         tz_id: String,
     ) -> Result<WidgetSummary, CoreError> {
         let tz = parse_tz(&tz_id)?;
+        self.ensure_start_date(now_utc_ms, tz);
         let guard = self.inner.read().expect("RwLock vergiftet");
         let tr = guard.translator();
         Ok(build_widget_summary(&guard.state, now_utc_ms, tz, &tr))
@@ -1449,5 +1486,52 @@ mod tests {
                 effective_time: WallTime::new(2, 30)
             }
         );
+    }
+
+    #[test]
+    fn fresh_install_skipped_wizard_heals_missing_start_date_and_schedules_alarms() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir_str = tmp.path().to_str().unwrap().to_string();
+        let now_ms = chrono::DateTime::parse_from_rfc3339("2026-12-22T19:00:00+01:00")
+            .unwrap()
+            .timestamp_millis();
+
+        // 1. Neuinstallation ohne v1-Altdaten + Assistent übersprungen
+        let engine = SchichtplanEngine::open(dir_str.clone(), "de".to_string()).unwrap();
+        engine
+            .migrate_from_v1(
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                now_ms,
+                "Europe/Berlin".to_string(),
+            )
+            .unwrap();
+        engine.mark_wizard_seen().unwrap();
+        // Startdatum muss auf Montag der aktuellen Woche (21.12.2026) gesetzt sein!
+        assert_eq!(engine.get_state().start_date, Some(LocalDate::new(2026, 12, 21)));
+
+        // 2. Selbstheilung eines bereits bestehenden v2.0.0-Zustands mit `start_date: None`:
+        let broken = SchichtplanEngine::new_in_memory("de".to_string());
+        assert_eq!(broken.get_state().start_date, None);
+        broken
+            .set_pattern(1, vec![ShiftType::Early; 7], true)
+            .unwrap();
+        broken
+            .set_shift_alarm(ShiftType::Early, true, WallTime::new(5, 30))
+            .unwrap();
+
+        let next = broken
+            .compute_next_alarm(now_ms, "GMT+01:00".to_string())
+            .unwrap()
+            .expect("Wecker muss trotz zuvor fehlendem start_date und GMT+01:00-Offset geplant werden");
+        assert_eq!(broken.get_state().start_date, Some(LocalDate::new(2026, 12, 21)));
+        assert_eq!(next.alarm_key, "shift-2026-12-23-t2");
+        assert_eq!(next.wall_date, LocalDate::new(2026, 12, 23));
+        assert_eq!(next.wall_time, WallTime::new(5, 30));
     }
 }

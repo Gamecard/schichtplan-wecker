@@ -1,11 +1,13 @@
 package de.schichtwecker.app
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.UserManager
@@ -18,6 +20,7 @@ class AlarmReceiver : BroadcastReceiver() {
     companion object {
         private const val TAG = "SchichtplanAlarm"
         const val CHANNEL_ID = "schichtplan_alarm_v4"
+        const val AUDIBLE_CHANNEL_ID = "schichtplan_alarm_audible_v1"
 
         fun resolveAlarmSoundUri(context: Context, preferredCustomUri: String?): Uri? {
             val unlocked = context.getSystemService(UserManager::class.java)?.isUserUnlocked == true
@@ -36,8 +39,13 @@ class AlarmReceiver : BroadcastReceiver() {
         }
 
         /**
-         * Ein einziger Kanal OHNE Sound/Vibration: Den Ton spielt [AlarmService] selbst
-         * (looping MediaPlayer) – sonst doppelter Alarm-Ton.
+         * Pflegt zwei Kanäle:
+         * 1. [CHANNEL_ID] (lautlos): Standard, wenn [AlarmActivity] sichtbar ist und [AlarmService]
+         *    den Weckton selbst per `MediaPlayer` (eigener Ton / ansteigende Lautstärke) abspielt.
+         * 2. [AUDIBLE_CHANNEL_ID] (mit System-Weckton `USAGE_ALARM`): Wird auf Android 15/16+ genutzt,
+         *    falls [AlarmActivity] im Hintergrund nicht öffnen darf (z. B. `USE_FULL_SCREEN_INTENT`
+         *    verweigert oder Schlafenszeitmodus) – den Ton spielt dann `SystemUI` selbst ab und wird
+         *    nicht von Androids `AudioHardening` stummgeschaltet.
          */
         fun ensureNotificationChannel(context: Context) {
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
@@ -58,20 +66,48 @@ class AlarmReceiver : BroadcastReceiver() {
                     existing.description = desc
                     nm.createNotificationChannel(existing)
                 }
-                return
+            } else {
+                val channel = NotificationChannel(
+                    CHANNEL_ID,
+                    name,
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = desc
+                    setSound(null, null)
+                    enableVibration(false)
+                    lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+                }
+                nm.createNotificationChannel(channel)
             }
 
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                name,
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = desc
-                setSound(null, null)
-                enableVibration(false)
-                lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+            val audibleName = "$name (Fallback)"
+            val existingAudible = nm.getNotificationChannel(AUDIBLE_CHANNEL_ID)
+            if (existingAudible != null) {
+                if (existingAudible.name?.toString() != audibleName || existingAudible.description != desc) {
+                    existingAudible.name = audibleName
+                    existingAudible.description = desc
+                    nm.createNotificationChannel(existingAudible)
+                }
+            } else {
+                val alarmSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                val alarmAttrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                val audibleChannel = NotificationChannel(
+                    AUDIBLE_CHANNEL_ID,
+                    audibleName,
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = desc
+                    setSound(alarmSound, alarmAttrs)
+                    enableVibration(false)
+                    lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+                }
+                nm.createNotificationChannel(audibleChannel)
             }
-            nm.createNotificationChannel(channel)
         }
     }
 
@@ -132,7 +168,7 @@ class AlarmReceiver : BroadcastReceiver() {
         } catch (_: Exception) {
             "⏰ Schicht-Wecker"
         }
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val notification = NotificationCompat.Builder(context, AUDIBLE_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(title)
             .setContentText(message)
@@ -143,6 +179,9 @@ class AlarmReceiver : BroadcastReceiver() {
             .setContentIntent(pi)
             .setAutoCancel(true)
             .build()
+            .apply {
+                flags = flags or Notification.FLAG_INSISTENT
+            }
         context.getSystemService(NotificationManager::class.java)
             ?.notify(AlarmCoordinator.SINGLE_ALARM_REQUEST_CODE, notification)
         try {

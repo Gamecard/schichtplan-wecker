@@ -103,6 +103,10 @@ pub fn export_profile_json(state: &AppState, now_utc_ms: i64, tz: Tz) -> Result<
                 "time": state.free_day_alarm.time.format_hhmm(),
                 "days": state.free_day_alarm.weekdays,
             },
+            "holidayAlarm": {
+                "enabled": state.holiday_alarm.enabled,
+                "time": state.holiday_alarm.time.map(|t| t.format_hhmm()),
+            },
             "skipHolidaysShift": state.skip_holidays_for_shifts,
             "suppressed": state.suppressed_keys,
             "overrides": overrides_map,
@@ -197,7 +201,8 @@ pub fn import_profile_json(
             };
             if !(key.starts_with("shift-")
                 || key.starts_with("custom-")
-                || key.starts_with("free-day-"))
+                || key.starts_with("free-day-")
+                || key.starts_with("holiday-"))
             {
                 continue;
             }

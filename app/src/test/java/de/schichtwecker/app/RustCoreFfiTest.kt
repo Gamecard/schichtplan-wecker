@@ -1,6 +1,8 @@
 package de.schichtwecker.app
 
+import de.schichtwecker.app.uniffi.AlarmTriggerKind
 import de.schichtwecker.app.uniffi.DstResolution
+import de.schichtwecker.app.uniffi.HolidayAlarmConfig
 import de.schichtwecker.app.uniffi.LocalDate
 import de.schichtwecker.app.uniffi.SchichtplanEngine
 import de.schichtwecker.app.uniffi.ShiftType
@@ -136,5 +138,34 @@ class RustCoreFfiTest {
         val next = engine.computeNextAlarm(nowMs, "GMT+01:00")
         assertNotNull(next)
         assertEquals("shift-2026-12-23-t2", next!!.alarmKey)
+    }
+
+    @Test
+    fun uniffi_holiday_alarm_overrides_shift_alarm_and_supports_silent_no_time_mode() {
+        val engine = SchichtplanEngine.newInMemory("de")
+        engine.setStartDate(LocalDate(2026, 12u, 28u), StartMode.ISO_WEEK)
+        engine.setPattern(1u, List(7) { ShiftType.EARLY }, repeat = true)
+        engine.setShiftAlarm(ShiftType.EARLY, enabled = true, time = WallTime(5u, 30u))
+
+        val nowMs = Instant.parse("2026-12-31T23:30:00Z").toEpochMilli() // 01.01.2027 00:30 CET
+        val tz = "Europe/Berlin"
+
+        // Aktiv ohne Uhrzeit -> 01.01.2027 komplett ohne Wecker, nächster ist 02.01.2027
+        engine.setHolidayAutoWithToast(true, nowMs, tz)
+        val silentNext = engine.computeNextAlarm(nowMs, tz)
+        assertNotNull(silentNext)
+        assertEquals(LocalDate(2027, 1u, 2u), silentNext!!.wallDate)
+
+        // Aktiv mit 09:15 -> 01.01.2027 klingelt der Feiertags-Wecker statt 05:30 Frühschicht
+        engine.setHolidayAlarm(HolidayAlarmConfig(enabled = true, time = WallTime(9u, 15u)))
+        val holidayNext = engine.computeNextAlarm(nowMs, tz)
+        assertNotNull(holidayNext)
+        assertEquals("holiday-2027-01-01", holidayNext!!.alarmKey)
+        assertEquals(AlarmTriggerKind.Holiday, holidayNext.kind)
+        assertEquals(WallTime(9u, 15u), holidayNext.wallTime)
+
+        val vm = engine.getWeckerTabView(nowMs, tz)
+        assertTrue(vm.holidayAlarm.enabled)
+        assertEquals("09:15", vm.holidayAlarm.timeText)
     }
 }

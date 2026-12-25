@@ -40,11 +40,13 @@ import de.schichtwecker.app.uniffi.Country
 import de.schichtwecker.app.uniffi.DayScheduleInfo
 import de.schichtwecker.app.uniffi.ExceptionKind
 import de.schichtwecker.app.uniffi.FreeDayAlarmConfig
+import de.schichtwecker.app.uniffi.HolidayAlarmConfig
 import de.schichtwecker.app.uniffi.LocalDate
 import de.schichtwecker.app.uniffi.SchichtplanEngine
 import de.schichtwecker.app.uniffi.ShiftType
 import de.schichtwecker.app.uniffi.StartMode
 import de.schichtwecker.app.uniffi.ThemeMode
+import de.schichtwecker.app.uniffi.WallTime
 import java.io.ByteArrayOutputStream
 import java.util.Calendar
 import java.util.Locale
@@ -845,6 +847,50 @@ class MainActivity : ComponentActivity() {
         w.switchSkipHolidaysShift.setOnCheckedChangeListener { _, checked ->
             eng.setAlarmBehavior(state.behavior, state.preAlarmMinutes, checked)
             onStateMutated()
+        }
+
+        // Feiertage (eigener Wecker, hat Vorrang vor Schicht- & unbelegten Weckern)
+        w.weckerHolidayTitle.text = vm.holidayAlarm.title
+        w.weckerHolidayIntro.text = vm.holidayAlarm.intro
+        w.weckerHolidayKindLabel.text = vm.holidayAlarm.kindLabel
+        w.weckerHolidayStatus.text = vm.holidayAlarm.statusText
+        w.weckerHolidayDot.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(ContextCompat.getColor(this@MainActivity, R.color.shift_holiday_bg))
+            setStroke(UiStyles.dp(this@MainActivity, 1), ContextCompat.getColor(this@MainActivity, R.color.outline_border))
+        }
+        w.btnHolidayTimeChip.text = vm.holidayAlarm.timeText
+        w.btnHolidayTimeChip.setOnClickListener {
+            overlays.openTimePickerSheet(
+                titleText = vm.holidayAlarm.kindLabel,
+                initialTime = vm.holidayAlarm.time ?: WallTime(9u, 0u),
+                clearButtonLabel = vm.holidayAlarm.clearTimeLabel,
+                onTimeCleared = {
+                    eng.setHolidayAlarm(
+                        HolidayAlarmConfig(
+                            enabled = vm.holidayAlarm.enabled,
+                            time = null
+                        )
+                    )
+                    onStateMutated()
+                }
+            ) { chosen ->
+                eng.setHolidayAlarm(
+                    HolidayAlarmConfig(
+                        enabled = vm.holidayAlarm.enabled,
+                        time = chosen
+                    )
+                )
+                onStateMutated()
+            }
+        }
+        w.switchHolidayEnabled.setOnCheckedChangeListener(null)
+        w.switchHolidayEnabled.isChecked = vm.holidayAlarm.enabled
+        w.switchHolidayEnabled.contentDescription = vm.holidayAlarm.switchContentDesc
+        w.switchHolidayEnabled.setOnCheckedChangeListener { _, checked ->
+            val msg = eng.setHolidayAutoWithToast(checked, nowMs(), tzId())
+            onStateMutated()
+            toast(msg)
         }
 
         // Unbelegte Tage

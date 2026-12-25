@@ -160,6 +160,17 @@ pub fn apply_v1_state_object(
         }
     }
 
+    if let Some(ha) = v.get("holidayAlarm").and_then(|x| x.as_object()) {
+        if let Some(en) = ha.get("enabled").and_then(|x| x.as_bool()) {
+            target.holiday_alarm.enabled = en;
+        }
+        if let Some(time_val) = ha.get("time") {
+            target.holiday_alarm.time = time_val
+                .as_str()
+                .and_then(|s| WallTime::parse_hhmm(s).ok());
+        }
+    }
+
     // activeAlarms normalisieren (Array oder ganz altes Objekt-Format) & normalizeAutoFlags anwenden
     let mut raw_active_alarms: Vec<(LocalDate, String, WallTime, String, Option<bool>)> = Vec::new();
     if let Some(aa_val) = v.get("activeAlarms") {

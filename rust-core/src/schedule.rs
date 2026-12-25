@@ -224,6 +224,47 @@ pub fn collect_upcoming_alarms(
         let ymd = info.date.format_ymd();
         let is_holiday = info.holiday_id.is_some();
 
+        // 3.0) Eigener Feiertags-Wecker hat Vorrang vor allen anderen automatischen Weckern:
+        // Wenn aktiv, werden Schichtwecker (inkl. Vorwecker) und unbelegte-Tage-Wecker an diesem
+        // Feiertag deaktiviert. Ohne gesetzte Uhrzeit (`time == None`) klingelt gar kein Wecker.
+        if is_holiday && state.holiday_alarm.enabled {
+            if let Some(hol_wall_time) = state.holiday_alarm.time
+                && offset <= u64::from(horizon_days)
+                && let Ok(hol_time) = hol_wall_time.to_naive()
+            {
+                let hol_key = format!("holiday-{ymd}");
+                if !suppressed.contains(hol_key.as_str())
+                    && !manual_keys.contains(hol_key.as_str())
+                {
+                    let resolved = resolve_wall_clock_to_utc_ms(day, hol_time, tz);
+                    if resolved.utc_ms > now_utc_ms {
+                        let display_name = info
+                            .holiday_label
+                            .clone()
+                            .unwrap_or_else(|| tr.t("alarm.holiday", &[]));
+                        let date_fmt = tr.format_date("format.date", day);
+                        let message = tr.t(
+                            "alarm.msg",
+                            &[("name", &display_name), ("date", &date_fmt)],
+                        );
+                        candidates.push(NextAlarmSpec {
+                            alarm_key: hol_key,
+                            trigger_utc_ms: resolved.utc_ms,
+                            wall_date: info.date,
+                            wall_time: hol_wall_time,
+                            dst_resolution: resolved.dst_resolution,
+                            kind: AlarmTriggerKind::Holiday,
+                            display_name,
+                            message,
+                            is_auto: true,
+                            behavior: state.behavior.clone(),
+                        });
+                    }
+                }
+            }
+            continue;
+        }
+
         // 3a) Schichtwecker (Typ 1..=4)
         if let Some(rule) = state.rule_for_shift(info.shift)
             && rule.enabled
@@ -357,6 +398,9 @@ fn classify_manual_key(alarm_key: &str, tr: &Translator) -> (AlarmTriggerKind, S
     }
     if alarm_key.starts_with("free-day-") {
         return (AlarmTriggerKind::FreeDay, tr.t("alarm.free_day", &[]));
+    }
+    if alarm_key.starts_with("holiday-") {
+        return (AlarmTriggerKind::Holiday, tr.t("alarm.holiday", &[]));
     }
     (AlarmTriggerKind::ManualCustom, tr.t("alarm.single", &[]))
 }

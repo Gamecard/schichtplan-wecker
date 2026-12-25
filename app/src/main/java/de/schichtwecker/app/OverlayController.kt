@@ -128,6 +128,8 @@ class OverlayController(
     fun openTimePickerSheet(
         titleText: String,
         initialTime: WallTime,
+        clearButtonLabel: String? = null,
+        onTimeCleared: (() -> Unit)? = null,
         onTimeConfirmed: (WallTime) -> Unit
     ) {
         closeTimePickerSheet()
@@ -175,6 +177,18 @@ class OverlayController(
         b.btnTimeM5.setOnClickListener { totalMinutes -= 5; updateDigits() }
         b.btnTimeP5.setOnClickListener { totalMinutes += 5; updateDigits() }
         b.btnTimeP15.setOnClickListener { totalMinutes += 15; updateDigits() }
+
+        if (onTimeCleared != null && clearButtonLabel != null) {
+            b.btnTimeClear.visibility = View.VISIBLE
+            b.btnTimeClear.text = clearButtonLabel
+            b.btnTimeClear.setOnClickListener {
+                closeTimePickerSheet()
+                onTimeCleared()
+            }
+        } else {
+            b.btnTimeClear.visibility = View.GONE
+            b.btnTimeClear.setOnClickListener(null)
+        }
 
         b.timeSheetScrim.setOnClickListener { closeTimePickerSheet() }
         b.btnTimeCancel.setOnClickListener { closeTimePickerSheet() }

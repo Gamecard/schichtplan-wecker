@@ -359,6 +359,17 @@ pub struct FreeDayAlarmConfig {
     pub weekdays: Vec<u8>,
 }
 
+/// Automatischer Wecker für gesetzliche Feiertage.
+/// Ist `enabled == true`, werden an Feiertagen alle anderen automatischen Wecker
+/// (Schichtwecker inkl. Vorwecker sowie unbelegte Tage) deaktiviert.
+/// Ist `time == Some(t)`, klingelt stattdessen dieser Feiertags-Wecker um `t`.
+/// Ist `time == None` („Keine Zeit“), klingelt an Feiertagen kein automatischer Wecker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, uniffi::Record)]
+pub struct HolidayAlarmConfig {
+    pub enabled: bool,
+    pub time: Option<WallTime>,
+}
+
 /// Manuell gesetzter Einzelwecker (bzw. manuell überschriebener Schichtwecker).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct ManualAlarm {
@@ -467,6 +478,8 @@ pub struct AppState {
     pub late_shift_alarm: ShiftAlarmRule,
     pub night_shift_alarm: ShiftAlarmRule,
     pub free_day_alarm: FreeDayAlarmConfig,
+    #[serde(default)]
+    pub holiday_alarm: HolidayAlarmConfig,
     pub skip_holidays_for_shifts: bool,
     pub pre_alarm_minutes: u8,
     pub manual_alarms: Vec<ManualAlarm>,
@@ -516,6 +529,7 @@ impl Default for AppState {
                 time: WallTime::new(7, 0),
                 weekdays: vec![0, 1, 2, 3, 4],
             },
+            holiday_alarm: HolidayAlarmConfig::default(),
             skip_holidays_for_shifts: false,
             pre_alarm_minutes: 0,
             manual_alarms: Vec::new(),
@@ -571,6 +585,7 @@ pub enum DstResolution {
 pub enum AlarmTriggerKind {
     Shift { shift: ShiftType, is_pre_alarm: bool },
     FreeDay,
+    Holiday,
     ManualCustom,
     Snooze,
 }

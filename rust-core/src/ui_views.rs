@@ -152,6 +152,19 @@ pub struct FreeDayAlarmRowView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct HolidayAlarmRowView {
+    pub title: String,
+    pub intro: String,
+    pub kind_label: String,
+    pub time: Option<WallTime>,
+    pub time_text: String,
+    pub clear_time_label: String,
+    pub enabled: bool,
+    pub status_text: String,
+    pub switch_content_desc: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct WeckerTabView {
     pub is_anime: bool,
     pub anime_tip_text: String,
@@ -162,6 +175,7 @@ pub struct WeckerTabView {
     pub skip_holidays_for_shifts: bool,
     pub all_alarms_btn_label: String,
     pub shift_rows: Vec<ShiftAlarmRowView>,
+    pub holiday_alarm: HolidayAlarmRowView,
     pub free_day: FreeDayAlarmRowView,
     pub behavior_title: String,
     pub snooze_label: String,
@@ -805,6 +819,49 @@ fn compute_free_day_status(
     (tr.t("wecker.state_no_free_days", &[]), 0)
 }
 
+fn compute_holiday_status(
+    state: &AppState,
+    upcoming: &[NextAlarmSpec],
+    tr: &Translator,
+) -> (String, usize) {
+    let count = upcoming
+        .iter()
+        .filter(|a| a.is_auto && a.kind == AlarmTriggerKind::Holiday)
+        .count();
+
+    if !state.holiday_alarm.enabled {
+        return (tr.t("wecker.state_off", &[]), count);
+    }
+    if state.holiday_alarm.time.is_none() {
+        return (tr.t("holiday_alarm.state_silent", &[]), 0);
+    }
+    if count > 0 {
+        return (tr.t_plural("wecker.state_count", count as i64, &[]), count);
+    }
+    (tr.t("wecker.state_none_due", &[]), 0)
+}
+
+pub fn build_holiday_toggle_toast(
+    state: &AppState,
+    now_utc_ms: i64,
+    tz: Tz,
+    tr: &Translator,
+) -> String {
+    let name = tr.t("holiday_alarm.kind", &[]);
+    if !state.holiday_alarm.enabled {
+        return tr.t("wecker.toast_off", &[("name", &name)]);
+    }
+    if state.holiday_alarm.time.is_none() {
+        return tr.t("holiday_alarm.toast_silent", &[]);
+    }
+    let upcoming = collect_upcoming_alarms(state, now_utc_ms, tz, DEFAULT_HORIZON_DAYS, tr);
+    let (_, count) = compute_holiday_status(state, &upcoming, tr);
+    if count > 0 {
+        return tr.t_plural("wecker.toast_count", count as i64, &[("name", &name)]);
+    }
+    tr.t("wecker.toast_none_due", &[("name", &name)])
+}
+
 pub fn build_shift_toggle_toast(
     state: &AppState,
     shift: ShiftType,
@@ -903,6 +960,13 @@ pub fn build_wecker_tab_view(
     .collect();
 
     let (free_status, _) = compute_free_day_status(state, &upcoming, tr);
+    let (holiday_status, _) = compute_holiday_status(state, &upcoming, tr);
+    let holiday_kind_label = tr.t("holiday_alarm.kind", &[]);
+    let holiday_time_text = state
+        .holiday_alarm
+        .time
+        .map(WallTime::format_hhmm)
+        .unwrap_or_else(|| tr.t("holiday_alarm.no_time", &[]));
     let weekday_short_labels = (0..7)
         .map(|i| tr.t(&format!("weekday.short.{i}"), &[]))
         .collect();
@@ -949,6 +1013,17 @@ pub fn build_wecker_tab_view(
         skip_holidays_for_shifts: state.skip_holidays_for_shifts,
         all_alarms_btn_label: tr.t("alarms.all_btn", &[]),
         shift_rows,
+        holiday_alarm: HolidayAlarmRowView {
+            title: tr.t("holiday_alarm.title", &[]),
+            intro: tr.t("holiday_alarm.intro", &[]),
+            kind_label: holiday_kind_label.clone(),
+            time: state.holiday_alarm.time,
+            time_text: holiday_time_text,
+            clear_time_label: tr.t("holiday_alarm.clear_time", &[]),
+            enabled: state.holiday_alarm.enabled,
+            status_text: holiday_status,
+            switch_content_desc: tr.t("wecker.auto_aria", &[("name", &holiday_kind_label)]),
+        },
         free_day: FreeDayAlarmRowView {
             title: tr.t("free.title", &[]),
             intro: tr.t("free.intro", &[]),

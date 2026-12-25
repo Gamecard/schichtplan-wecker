@@ -19,17 +19,17 @@ use std::sync::RwLock;
 pub use crate::model::{
     ALLOWED_PRE_ALARM_MINUTES, ALLOWED_SNOOZE_MINUTES, ActiveSnooze, AlarmBehavior,
     AlarmTriggerKind, AppState, CalendarWeekRow, CoreError, Country, DayScheduleInfo,
-    DstResolution, ExceptionKind, FreeDayAlarmConfig, IcsExportResult, LanguageOption, LocalDate,
-    MAX_WEEKS, ManualAlarm, MigrationReport, MonthCalendarView, NextAlarmSpec,
-    PROFILE_FORMAT_VERSION, RegionOption, ShiftAlarmRule, ShiftException, ShiftType, StartMode,
-    ThemeMode, VisualDesign, WallTime, WidgetSummary,
+    DstResolution, ExceptionKind, FreeDayAlarmConfig, HolidayAlarmConfig, IcsExportResult,
+    LanguageOption, LocalDate, MAX_WEEKS, ManualAlarm, MigrationReport, MonthCalendarView,
+    NextAlarmSpec, PROFILE_FORMAT_VERSION, RegionOption, ShiftAlarmRule, ShiftException, ShiftType,
+    StartMode, ThemeMode, VisualDesign, WallTime, WidgetSummary,
 };
 
 pub use crate::ui_views::{
     AlarmListItem, AlarmMonthGroup, AllAlarmsView, DaySheetView, ExceptionRowView,
-    FreeDayAlarmRowView, HeaderAndNavView, MinuteChoice, PlanTabView, SchichtTabView,
-    ShiftAlarmRowView, WeckerTabView, WizardDraft, WizardShiftTimeRow, WizardTemplateCard,
-    WizardView,
+    FreeDayAlarmRowView, HeaderAndNavView, HolidayAlarmRowView, MinuteChoice, PlanTabView,
+    SchichtTabView, ShiftAlarmRowView, WeckerTabView, WizardDraft, WizardShiftTimeRow,
+    WizardTemplateCard, WizardView,
 };
 use crate::holidays::{is_valid_region, localized_regions, sanitize_region};
 use crate::i18n::{
@@ -478,6 +478,21 @@ impl SchichtplanEngine {
         persist_state_atomic(&self.paths, &guard.state)
     }
 
+    pub fn set_holiday_alarm(&self, config: HolidayAlarmConfig) -> Result<(), CoreError> {
+        if let Some(t) = config.time {
+            t.to_naive()?;
+        }
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        guard.state.holiday_alarm = config;
+        if config.enabled {
+            guard
+                .state
+                .suppressed_keys
+                .retain(|k| !k.starts_with("holiday-"));
+        }
+        persist_state_atomic(&self.paths, &guard.state)
+    }
+
     /// Stellt einen manuellen Wecker für ein einzelnes Datum (`selected_shift`: `None` / `Empty` -> `"custom-YYYY-MM-DD"`,
     /// `1..=4` -> `"shift-YYYY-MM-DD-tN"`). Prüft, ob die Weckzeit in der Zukunft liegt.
     pub fn set_manual_alarm(
@@ -553,6 +568,7 @@ impl SchichtplanEngine {
         if base_key.starts_with("shift-")
             || base_key.starts_with("pre-shift-")
             || base_key.starts_with("free-day-")
+            || base_key.starts_with("holiday-")
         {
             add_suppressed(base_key.clone());
         }
@@ -687,6 +703,32 @@ impl SchichtplanEngine {
         persist_state_atomic(&self.paths, &guard.state)?;
         let tr = guard.translator();
         Ok(ui_views::build_free_day_toggle_toast(
+            &guard.state,
+            now_utc_ms,
+            tz,
+            &tr,
+        ))
+    }
+
+    /// Schaltet den automatischen Feiertags-Wecker um und liefert direkt die lokalisierte Toast-Meldung.
+    pub fn set_holiday_auto_with_toast(
+        &self,
+        enabled: bool,
+        now_utc_ms: i64,
+        tz_id: String,
+    ) -> Result<String, CoreError> {
+        let tz = parse_tz(&tz_id)?;
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        guard.state.holiday_alarm.enabled = enabled;
+        if enabled {
+            guard
+                .state
+                .suppressed_keys
+                .retain(|k| !k.starts_with("holiday-"));
+        }
+        persist_state_atomic(&self.paths, &guard.state)?;
+        let tr = guard.translator();
+        Ok(ui_views::build_holiday_toggle_toast(
             &guard.state,
             now_utc_ms,
             tz,
@@ -1533,5 +1575,138 @@ mod tests {
         assert_eq!(next.alarm_key, "shift-2026-12-23-t2");
         assert_eq!(next.wall_date, LocalDate::new(2026, 12, 23));
         assert_eq!(next.wall_time, WallTime::new(5, 30));
+    }
+
+    #[test]
+    fn holiday_alarm_overrides_shift_pre_and_free_alarms_including_silent_no_time_mode() {
+        let engine = SchichtplanEngine::new_in_memory("de".to_string());
+        // Start Montag 28.12.2026 -> 01.01.2027 (Freitag) ist Neujahr (DE/NW)
+        engine
+            .set_start_date(LocalDate::new(2026, 12, 28), StartMode::IsoWeek)
+            .unwrap();
+        engine
+            .set_pattern(1, vec![ShiftType::Early; 7], true)
+            .unwrap();
+        engine
+            .set_shift_alarm(ShiftType::Early, true, WallTime::new(5, 30))
+            .unwrap();
+        // Vorwecker aktiv (15 Min vorher -> 05:15) und skip_holidays_for_shifts = false
+        engine
+            .set_alarm_behavior(AlarmBehavior::default(), 15, false)
+            .unwrap();
+
+        let now_ms = chrono::DateTime::parse_from_rfc3339("2027-01-01T00:30:00+01:00")
+            .unwrap()
+            .timestamp_millis();
+        let tz = "Europe/Berlin".to_string();
+
+        // 1. Feiertags-Wecker AUS -> normaler Vorwecker + Frühschicht-Wecker am 01.01.2027
+        let alarms_off = engine.list_upcoming_alarms(now_ms, tz.clone(), 2).unwrap();
+        assert_eq!(alarms_off[0].alarm_key, "pre-shift-2027-01-01-t2");
+        assert_eq!(alarms_off[1].alarm_key, "shift-2027-01-01-t2");
+
+        // 2. Feiertags-Wecker AN, aber OHNE Uhrzeit (time = None):
+        //    -> Schichtwecker + Vorwecker am 01.01.2027 sind deaktiviert, gar kein Wecker am 01.01.!
+        //    -> Nächster Wecker springt direkt auf den 02.01.2027 (normaler Arbeitstag).
+        let toast_silent = engine
+            .set_holiday_auto_with_toast(true, now_ms, tz.clone())
+            .unwrap();
+        assert!(toast_silent.contains("kein Wecker"));
+        let alarms_silent = engine.list_upcoming_alarms(now_ms, tz.clone(), 2).unwrap();
+        assert!(
+            alarms_silent
+                .iter()
+                .all(|a| a.wall_date != LocalDate::new(2027, 1, 1)),
+            "Am Feiertag darf bei aktivem Feiertags-Wecker ohne Zeit kein Wecker klingeln"
+        );
+        assert_eq!(alarms_silent[0].alarm_key, "pre-shift-2027-01-02-t2");
+
+        let vm_silent = engine.get_wecker_tab_view(now_ms, tz.clone()).unwrap();
+        assert!(vm_silent.holiday_alarm.enabled);
+        assert_eq!(vm_silent.holiday_alarm.time, None);
+        assert_eq!(vm_silent.holiday_alarm.time_text, "Keine Zeit");
+        assert_eq!(
+            vm_silent.holiday_alarm.status_text,
+            "An – kein Wecker an Feiertagen"
+        );
+
+        // 3. Feiertags-Wecker AN + Uhrzeit 09:30, gleichzeitig skip_holidays_for_shifts = true:
+        //    -> Feiertags-Wecker hat Vorrang, Schicht- & Vorwecker bleiben aus, nur 09:30 Neujahr klingelt.
+        engine
+            .set_alarm_behavior(AlarmBehavior::default(), 15, true)
+            .unwrap();
+        engine
+            .set_holiday_alarm(HolidayAlarmConfig {
+                enabled: true,
+                time: Some(WallTime::new(9, 30)),
+            })
+            .unwrap();
+        let alarms_hol = engine.list_upcoming_alarms(now_ms, tz.clone(), 2).unwrap();
+        let jan1: Vec<_> = alarms_hol
+            .iter()
+            .filter(|a| a.wall_date == LocalDate::new(2027, 1, 1))
+            .collect();
+        assert_eq!(jan1.len(), 1);
+        assert_eq!(jan1[0].alarm_key, "holiday-2027-01-01");
+        assert_eq!(jan1[0].wall_time, WallTime::new(9, 30));
+        assert_eq!(jan1[0].kind, AlarmTriggerKind::Holiday);
+        assert_eq!(jan1[0].display_name, "Neujahr");
+
+        // 4. Einzelnen Feiertags-Wecker unterdrücken -> am 01.01. kein Wecker, nächster ist 02.01.
+        engine
+            .delete_or_suppress_alarm("holiday-2027-01-01".to_string())
+            .unwrap();
+        let after_sup = engine.compute_next_alarm(now_ms, tz.clone()).unwrap().unwrap();
+        assert_eq!(after_sup.wall_date, LocalDate::new(2027, 1, 2));
+
+        // 5. Erneut aktivieren hebt Unterdrückung wieder auf
+        engine
+            .set_holiday_auto_with_toast(true, now_ms, tz.clone())
+            .unwrap();
+        let restored = engine.compute_next_alarm(now_ms, tz.clone()).unwrap().unwrap();
+        assert_eq!(restored.alarm_key, "holiday-2027-01-01");
+
+        // 6. Profil-Export & -Import übernimmt holiday_alarm vollständig (mit Zeit & ohne Zeit)
+        let exported = engine.export_profile_json(now_ms, tz.clone()).unwrap();
+        let engine2 = SchichtplanEngine::new_in_memory("de".to_string());
+        engine2
+            .import_profile_json(exported, now_ms, tz.clone())
+            .unwrap();
+        assert_eq!(
+            engine2.get_state().holiday_alarm,
+            HolidayAlarmConfig {
+                enabled: true,
+                time: Some(WallTime::new(9, 30)),
+            }
+        );
+
+        // 7. Ausnahme (Urlaub) am Feiertag unterdrückt auch den Feiertags-Wecker
+        engine
+            .add_exception(
+                "vac-ny".to_string(),
+                LocalDate::new(2027, 1, 1),
+                LocalDate::new(2027, 1, 1),
+                ExceptionKind::Vacation,
+                None,
+            )
+            .unwrap();
+        let next_after_vac = engine.compute_next_alarm(now_ms, tz).unwrap().unwrap();
+        assert_eq!(next_after_vac.wall_date, LocalDate::new(2027, 1, 2));
+    }
+
+    #[test]
+    fn legacy_v2_state_json_without_holiday_alarm_deserializes_with_default() {
+        let state = AppState::default();
+        let mut val = serde_json::to_value(&state).unwrap();
+        val.as_object_mut().unwrap().remove("holiday_alarm");
+        let raw = serde_json::to_string(&val).unwrap();
+        let parsed: AppState = serde_json::from_str(&raw).unwrap();
+        assert_eq!(
+            parsed.holiday_alarm,
+            HolidayAlarmConfig {
+                enabled: false,
+                time: None,
+            }
+        );
     }
 }

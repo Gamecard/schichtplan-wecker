@@ -1,49 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Kalenderblatt -->
+    <!-- Android-13+ Themed-Icon (einfarbig auf transparentem Grund) -->
     <path
-        android:fillColor="#000000"
-        android:pathData="M28,30 L80,30 Q84,30 84,34 L84,82 Q84,86 80,86 L28,86 Q24,86 24,82 L24,34 Q24,30 28,30 Z" />
+        android:pathData="M41.15,70.27 L37.67,74.13"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.4" />
+    <path
+        android:pathData="M66.85,70.27 L70.33,74.13"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.4" />
 
-    <!-- Oberer Bereich -->
     <path
-        android:fillColor="#000000"
-        android:pathData="M28,30 L80,30 Q84,30 84,34 L84,46 L24,46 L24,34 Q24,30 28,30 Z" />
+        android:pathData="M32.87,42.28 A25.2,25.2 0 0,1 43.35,33.16"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.8" />
+    <path
+        android:pathData="M64.65,33.16 A25.2,25.2 0 0,1 75.13,42.28"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.8" />
 
-    <!-- Aufhaenge-Ringe links -->
     <path
-        android:fillColor="#000000"
-        android:pathData="M38,26 Q38,23 40.5,23 Q43,23 43,26 L43,34 Q43,37 40.5,37 Q38,37 38,34 Z" />
+        android:pathData="M54,36.5 A19.5,19.5 0 1,1 54,75.5 A19.5,19.5 0 1,1 54,36.5 Z"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="4.6" />
 
-    <!-- Aufhaenge-Ringe rechts -->
     <path
-        android:fillColor="#000000"
-        android:pathData="M65,26 Q65,23 67.5,23 Q70,23 70,26 L70,34 Q70,37 67.5,37 Q65,37 65,34 Z" />
+        android:pathData="M54,56 L46.2,50.5"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.6" />
+    <path
+        android:pathData="M54,56 L63.8,48.0"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.2" />
 
-    <!-- Schicht-Pills -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M30,50 L40,50 L40,56 L30,56 Z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M44,50 L54,50 L54,56 L44,56 Z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M58,50 L68,50 L68,56 L58,56 Z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M72,50 L82,50 L82,56 L72,56 Z" />
-
-    <!-- Wecker-Badge -->
-    <path
-        android:fillColor="#000000"
-        android:pathData="M72,78 m10,0 a10,10 0,1 0,-20 0 a10,10 0,1 0,20 0" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M68,76 Q68,73 72,73 Q76,73 76,76 L76,78 L68,78 Z" />
-
+        android:fillColor="#FF000000"
+        android:pathData="M54,53.6 A2.4,2.4 0 1,1 54,58.4 A2.4,2.4 0 1,1 54,53.6 Z" />
 </vector>

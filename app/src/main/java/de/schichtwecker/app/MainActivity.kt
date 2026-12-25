@@ -1537,7 +1537,7 @@ class MainActivity : ComponentActivity() {
                 .show()
         }
 
-        val verName = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "2.1.0"
+        val verName = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "2.1.1"
         s.appVersionFooter.text = "Schichtwecker $verName"
     }
 

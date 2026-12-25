@@ -1,84 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Kalenderblatt -->
+    <!-- Subtiler Tiefenschatten unter dem Zifferblatt -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M28,30 L80,30 Q84,30 84,34 L84,82 Q84,86 80,86 L28,86 Q24,86 24,82 L24,34 Q24,30 28,30 Z" />
+        android:fillColor="#47121842"
+        android:pathData="M54,38 A20.5,20.5 0 1,1 54,79 A20.5,20.5 0 1,1 54,38 Z" />
 
-    <!-- Oberer farbiger Bereich -->
+    <!-- Standfüßchen unten links und rechts -->
     <path
-        android:fillColor="#EF4444"
-        android:pathData="M28,30 L80,30 Q84,30 84,34 L84,46 L24,46 L24,34 Q24,30 28,30 Z" />
+        android:pathData="M41.15,70.27 L37.67,74.13"
+        android:strokeColor="#FFDDE4FF"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.4" />
+    <path
+        android:pathData="M66.85,70.27 L70.33,74.13"
+        android:strokeColor="#FFDDE4FF"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.4" />
 
-    <!-- Aufhaenge-Ringe links -->
+    <!-- Schwebende Glocken-Bögen oben links und rechts -->
     <path
-        android:fillColor="#9CA3AF"
-        android:pathData="M38,26 Q38,23 40.5,23 Q43,23 43,26 L43,34 Q43,37 40.5,37 Q38,37 38,34 Z" />
+        android:pathData="M32.87,42.28 A25.2,25.2 0 0,1 43.35,33.16"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.8" />
+    <path
+        android:pathData="M64.65,33.16 A25.2,25.2 0 0,1 75.13,42.28"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.8" />
 
-    <!-- Aufhaenge-Ringe rechts -->
-    <path
-        android:fillColor="#9CA3AF"
-        android:pathData="M65,26 Q65,23 67.5,23 Q70,23 70,26 L70,34 Q70,37 67.5,37 Q65,37 65,34 Z" />
+    <!-- Gefülltes weißes Zifferblatt mit sanftem Verlauf -->
+    <path android:pathData="M54,35.8 A20.2,20.2 0 1,1 54,76.2 A20.2,20.2 0 1,1 54,35.8 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="54"
+                android:endY="76.2"
+                android:startX="54"
+                android:startY="35.8"
+                android:type="linear">
+                <item android:color="#FFFFFFFF" android:offset="0.0" />
+                <item android:color="#FFEEF2FF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
 
-    <!-- Schicht-Pills im Kalender -->
-    <!-- Frei (gruen) -->
+    <!-- 4 dezente Stunden-Markierungen (12, 3, 6, 9 Uhr) -->
     <path
-        android:fillColor="#22C55E"
-        android:pathData="M30,50 L40,50 L40,56 L30,56 Z" />
-    <!-- Frueh (gelb) -->
+        android:fillColor="#FF9AA8DC"
+        android:pathData="M54,39.1 A1.4,1.4 0 1,1 54,41.9 A1.4,1.4 0 1,1 54,39.1 Z" />
     <path
-        android:fillColor="#F59E0B"
-        android:pathData="M44,50 L54,50 L54,56 L44,56 Z" />
-    <!-- Spaet (orange) -->
+        android:fillColor="#FF9AA8DC"
+        android:pathData="M69.5,54.6 A1.4,1.4 0 1,1 69.5,57.4 A1.4,1.4 0 1,1 69.5,54.6 Z" />
     <path
-        android:fillColor="#EA580C"
-        android:pathData="M58,50 L68,50 L68,56 L58,56 Z" />
-    <!-- Nacht (grau-blau) -->
+        android:fillColor="#FF9AA8DC"
+        android:pathData="M54,70.1 A1.4,1.4 0 1,1 54,72.9 A1.4,1.4 0 1,1 54,70.1 Z" />
     <path
-        android:fillColor="#64748B"
-        android:pathData="M72,50 L82,50 L82,56 L72,56 Z" />
+        android:fillColor="#FF9AA8DC"
+        android:pathData="M38.5,54.6 A1.4,1.4 0 1,1 38.5,57.4 A1.4,1.4 0 1,1 38.5,54.6 Z" />
 
-    <!-- Kalenderraster-Linien horizontal -->
+    <!-- Stunden- & Minutenzeiger (10:10-Stellung) -->
     <path
-        android:fillColor="#00000000"
-        android:strokeColor="#E5E7EB"
-        android:strokeWidth="0.6"
-        android:pathData="M24,62 L84,62 M24,74 L84,74" />
+        android:pathData="M54,56 L46.2,50.5"
+        android:strokeColor="#FF283685"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.6" />
+    <path
+        android:pathData="M54,56 L63.8,48.0"
+        android:strokeColor="#FF3F56C5"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.2" />
 
-    <!-- Kalenderraster-Linien vertikal -->
+    <!-- Mittelpunkt-Kappe -->
     <path
-        android:fillColor="#00000000"
-        android:strokeColor="#E5E7EB"
-        android:strokeWidth="0.6"
-        android:pathData="M40,46 L40,86 M56,46 L56,86 M72,46 L72,86" />
-
-    <!-- Heutiger Tag: blauer Kreis -->
+        android:fillColor="#FF283685"
+        android:pathData="M54,53.3 A2.7,2.7 0 1,1 54,58.7 A2.7,2.7 0 1,1 54,53.3 Z" />
     <path
-        android:fillColor="#3F5EC2"
-        android:pathData="M46,66 m-6,0 a6,6 0,1 1,12 0 a6,6 0,1 1,-12 0" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M44.5,66 L47.5,66 L47.5,64 L48.5,64 L48.5,66 L49.5,66 L49.5,64 L50.5,64 L50.5,66 Q50.5,66.8 49.8,66.8 L44.5,66.8 Z" />
-
-    <!-- Wecker-Glocke unten-rechts als Badge -->
-    <path
-        android:fillColor="#3F5EC2"
-        android:pathData="M72,78 m10,0 a10,10 0,1 0,-20 0 a10,10 0,1 0,20 0" />
-    <!-- Glocken-Korpus -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M68,76 Q68,73 72,73 Q76,73 76,76 L76,78 L68,78 Z" />
-    <!-- Glocken-Knauf -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M72,72.5 m-1.5,0 a1.5,1.5 0,1 1,3 0 a1.5,1.5 0,1 1,-3 0" />
-    <!-- Glocken-Unterteil -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M66.5,78 L77.5,78 L77.5,79 Q77.5,79.5 77,79.5 L67,79.5 Q66.5,79.5 66.5,79 Z" />
-
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,54.9 A1.1,1.1 0 1,1 54,57.1 A1.1,1.1 0 1,1 54,54.9 Z" />
 </vector>

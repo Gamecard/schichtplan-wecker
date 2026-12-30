@@ -1,7 +1,10 @@
 <resources>
-    <string name="app_name" translatable="false">Schichtwecker</string>
-    <!-- Texte, die Android selbst anzeigt (Widget-Auswahl) – folgen der Systemsprache.
-         Alles andere kommt aus assets/lang/<code>.json (I18n.kt). -->
+    <string name="app_name" translatable="false">Schicht-Wecker</string>
+    <!-- Texte, die Android selbst anzeigt (Launcher-Shortcuts & Widget-Auswahl) – folgen der Systemsprache. -->
+    <string name="shortcut_alarms_short">Wecker</string>
+    <string name="shortcut_alarms_long">Wecker einstellen</string>
+    <string name="shortcut_schedule_short">Schichtplan</string>
+    <string name="shortcut_schedule_long">Schichtplan bearbeiten</string>
     <string name="widget_description">Heutige Schicht und nächster Wecker</string>
     <string name="widget_preview_today">Heute: Früh</string>
     <string name="widget_preview_tomorrow">Morgen: Spät</string>

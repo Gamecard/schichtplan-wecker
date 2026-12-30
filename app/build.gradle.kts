@@ -149,8 +149,8 @@ android {
         applicationId = "de.schichtwecker.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 204
-        versionName = "2.2.0"
+        versionCode = 205
+        versionName = "2.2.1"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")

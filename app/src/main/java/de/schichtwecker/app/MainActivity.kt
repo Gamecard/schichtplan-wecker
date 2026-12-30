@@ -14,6 +14,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.AlarmClock
 import android.provider.OpenableColumns
 import android.text.TextUtils
 import android.util.Log
@@ -67,6 +68,8 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val TAG = "SchichtplanAlarm"
+        const val ACTION_OPEN_WECKER = "de.schichtwecker.app.action.OPEN_WECKER"
+        const val ACTION_OPEN_SCHICHT = "de.schichtwecker.app.action.OPEN_SCHICHT"
         private const val STATE_ACTIVE_TAB = "activeTab"
         private const val STATE_VIEW_YEAR = "viewYear"
         private const val STATE_VIEW_MONTH = "viewMonth"
@@ -242,7 +245,7 @@ class MainActivity : ComponentActivity() {
         viewMonth = savedInstanceState?.getInt(STATE_VIEW_MONTH) ?: (calNow.get(Calendar.MONTH) + 1)
         activeTab = savedInstanceState?.getString(STATE_ACTIVE_TAB)?.let {
             runCatching { Tab.valueOf(it) }.getOrNull()
-        } ?: Tab.PLAN
+        } ?: resolveRequestedTab(intent) ?: Tab.PLAN
         pendingExportText = savedInstanceState?.getString(STATE_PENDING_EXPORT)
 
         binding = ActivityMainBinding.inflate(layoutInflater)
@@ -278,6 +281,23 @@ class MainActivity : ComponentActivity() {
         requestInitialPermissions(promptFullScreenNow = !openInitialWizard)
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        resolveRequestedTab(intent)?.let { targetTab ->
+            if (::overlays.isInitialized) {
+                overlays.disposeAll()
+            }
+            switchTab(targetTab)
+        }
+    }
+
+    private fun resolveRequestedTab(intent: Intent?): Tab? = when (intent?.action) {
+        ACTION_OPEN_WECKER, AlarmClock.ACTION_SHOW_ALARMS -> Tab.WECKER
+        ACTION_OPEN_SCHICHT -> Tab.SCHICHT
+        else -> null
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(STATE_ACTIVE_TAB, activeTab.name)
@@ -301,7 +321,7 @@ class MainActivity : ComponentActivity() {
         runCatching { packageManager.getPackageInfo(packageName, 0).versionName }
             .getOrNull()
             ?.takeIf { it.isNotBlank() }
-            ?: "2.2.0"
+            ?: "2.2.1"
 
     override fun onDestroy() {
         overlays.disposeAll()
@@ -1576,7 +1596,7 @@ class MainActivity : ComponentActivity() {
         }
 
         val verName = installedVersionName()
-        s.appVersionFooter.text = "Schichtwecker $verName"
+        s.appVersionFooter.text = "${getString(R.string.app_name)} $verName"
     }
 
     // ── Datei- & Berechtigungs-Helfer ─────────────────────────────────────

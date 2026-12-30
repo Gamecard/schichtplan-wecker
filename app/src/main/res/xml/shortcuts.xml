@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_alarm"
+        android:shortcutId="open_alarms"
+        android:shortcutLongLabel="@string/shortcut_alarms_long"
+        android:shortcutShortLabel="@string/shortcut_alarms_short">
+        <intent
+            android:action="de.schichtwecker.app.action.OPEN_WECKER"
+            android:targetClass="de.schichtwecker.app.MainActivity"
+            android:targetPackage="de.schichtwecker.app" />
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_schedule"
+        android:shortcutId="open_schedule"
+        android:shortcutLongLabel="@string/shortcut_schedule_long"
+        android:shortcutShortLabel="@string/shortcut_schedule_short">
+        <intent
+            android:action="de.schichtwecker.app.action.OPEN_SCHICHT"
+            android:targetClass="de.schichtwecker.app.MainActivity"
+            android:targetPackage="de.schichtwecker.app" />
+    </shortcut>
+</shortcuts>

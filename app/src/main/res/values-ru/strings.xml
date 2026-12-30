@@ -1,0 +1,10 @@
+<resources>
+    <string name="shortcut_alarms_short">Будильники</string>
+    <string name="shortcut_alarms_long">Настроить будильники</string>
+    <string name="shortcut_schedule_short">График смен</string>
+    <string name="shortcut_schedule_long">Изменить график смен</string>
+    <string name="widget_description">Сегодняшняя смена и следующий будильник</string>
+    <string name="widget_preview_today">Сегодня: Утро</string>
+    <string name="widget_preview_tomorrow">Завтра: Вечер</string>
+    <string name="widget_preview_alarm">⏰ завтра 05:30 – Утро</string>
+</resources>

@@ -1,0 +1,10 @@
+<resources>
+    <string name="shortcut_alarms_short">Alarmlar</string>
+    <string name="shortcut_alarms_long">Alarmları yönet</string>
+    <string name="shortcut_schedule_short">Vardiya planı</string>
+    <string name="shortcut_schedule_long">Vardiya planını düzenle</string>
+    <string name="widget_description">Bugünkü vardiya ve sıradaki alarm</string>
+    <string name="widget_preview_today">Bugün: Sabah</string>
+    <string name="widget_preview_tomorrow">Yarın: Akşam</string>
+    <string name="widget_preview_alarm">⏰ yarın 05:30 – Sabah</string>
+</resources>

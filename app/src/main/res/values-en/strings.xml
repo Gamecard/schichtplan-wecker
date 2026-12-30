@@ -1,4 +1,8 @@
 <resources>
+    <string name="shortcut_alarms_short">Alarms</string>
+    <string name="shortcut_alarms_long">Manage alarms</string>
+    <string name="shortcut_schedule_short">Shift plan</string>
+    <string name="shortcut_schedule_long">Edit shift plan</string>
     <string name="widget_description">Today\'s shift and next alarm</string>
     <string name="widget_preview_today">Today: Early</string>
     <string name="widget_preview_tomorrow">Tomorrow: Late</string>

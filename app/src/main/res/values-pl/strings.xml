@@ -1,0 +1,10 @@
+<resources>
+    <string name="shortcut_alarms_short">Budziki</string>
+    <string name="shortcut_alarms_long">Ustawienia budzików</string>
+    <string name="shortcut_schedule_short">Grafik</string>
+    <string name="shortcut_schedule_long">Edytuj grafik zmian</string>
+    <string name="widget_description">Dzisiejsza zmiana i następny budzik</string>
+    <string name="widget_preview_today">Dziś: Ranna</string>
+    <string name="widget_preview_tomorrow">Jutro: Popoł.</string>
+    <string name="widget_preview_alarm">⏰ jutro 05:30 – Ranna</string>
+</resources>

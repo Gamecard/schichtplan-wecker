@@ -292,6 +292,9 @@ pub struct SchichtTabView {
     pub licenses_link_label: String,
     pub licenses_title: String,
     pub licenses_intro: String,
+    pub update_check_btn: String,
+    pub update_auto_label: String,
+    pub update_auto_enabled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
@@ -417,12 +420,13 @@ pub fn build_header_and_nav(
 
 fn to_alarm_list_item(spec: &NextAlarmSpec, tr: &Translator) -> AlarmListItem {
     let day_label = tr.format_local_date("format.day_label", spec.wall_date);
-    let time_text = spec.wall_time.format_hhmm();
+    let eff_time = spec.effective_wall_time();
+    let time_text = eff_time.format_hhmm();
     AlarmListItem {
         alarm_key: spec.alarm_key.clone(),
         date: spec.wall_date,
         day_label,
-        time: spec.wall_time,
+        time: eff_time,
         time_text,
         display_name: spec.display_name.clone(),
         is_auto: spec.is_auto,
@@ -462,7 +466,7 @@ pub fn build_plan_tab_view(
             } else {
                 tr.format_date("format.day_label", alarm_naive)
             };
-            let hhmm = first.wall_time.format_hhmm();
+            let hhmm = first.effective_wall_time().format_hhmm();
             let fmt_time = tr.t("format.time", &[("time", &hhmm)]);
 
             let classic = format!(
@@ -1299,6 +1303,9 @@ pub fn build_schicht_tab_view(
         licenses_link_label: tr.t("lic.link", &[]),
         licenses_title: tr.t("lic.title", &[]),
         licenses_intro: tr.t("lic.intro", &[]),
+        update_check_btn: tr.t("update.check_btn", &[]),
+        update_auto_label: tr.t("update.auto_label", &[]),
+        update_auto_enabled: state.auto_check_updates,
     }
 }
 
@@ -1659,7 +1666,7 @@ pub fn build_wizard_view(
         let upcoming = collect_upcoming_alarms(state, now_utc_ms, tz, DEFAULT_HORIZON_DAYS, tr);
         summary_headline = if let Some(first) = upcoming.first() {
             let day_l = tr.format_local_date("format.day_label", first.wall_date);
-            let time_l = first.wall_time.format_hhmm();
+            let time_l = first.effective_wall_time().format_hhmm();
             tr.t_plural(
                 "wiz.sum_head",
                 upcoming.len() as i64,

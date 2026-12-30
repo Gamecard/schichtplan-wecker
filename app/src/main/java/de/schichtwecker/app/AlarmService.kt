@@ -278,7 +278,11 @@ class AlarmService : Service() {
     private fun snooze() {
         val current = _ringing.value
         if (current != null) {
-            val ok = AlarmCoordinator.scheduleSnooze(this, current.key, current.message)
+            val ok = if (current.key == AlarmCoordinator.TEST_ALARM_KEY) {
+                AlarmCoordinator.scheduleTestSnooze(this, current.message, current.snoozeMinutes)
+            } else {
+                AlarmCoordinator.scheduleSnooze(this, current.key, current.message)
+            }
             if (!ok) Log.e(TAG, "Schlummern konnte nicht geplant werden")
         }
         stopRinging()

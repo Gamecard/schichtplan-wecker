@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Ausschließlich in der GitHub-APK-Variante enthalten (NICHT im Google-Play-Bundle):
+         Prüft GitHub Releases (Gamecard/schichtplan-wecker) auf Updates, verifiziert SHA-256
+         und übergibt die geladene APK an den Android-System-Paketinstaller. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <application>
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.apkprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/apk_file_paths" />
+        </provider>
+    </application>
+
+</manifest>

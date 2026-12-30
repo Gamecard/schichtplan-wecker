@@ -85,21 +85,26 @@
   - Hintergrund-Einschränkung (`ActivityManager.isBackgroundRestricted()`, API 28+), App-Standby-Bucket, Energiesparmodus und Akku-Optimierung (kein `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, Play-Richtlinien-konform).
 - `ReliabilityTargets` kapselt die Intent-Kandidatenlisten ohne Android-Abhängigkeit (getestet in `ReliabilityTargetsTest.kt`), letzter Fallback ist immer die App-Detailseite.
 
-## Build, Tests & CI
+## Build-Varianten (`github` vs. `play`), Tests & CI
+
+- **Zwei Product-Flavors (`distribution` in `app/build.gradle.kts`, identische `applicationId` & Signatur):**
+  - **`github` (`isDefault = true`, für GitHub-Release-APKs):** Enthält in `app/src/github/` `INTERNET`, `REQUEST_INSTALL_PACKAGES`, `FileProvider` und `AppUpdater.kt` (prüft `api.github.com/repos/Gamecard/schichtplan-wecker/releases/latest`, Auswertung/SemVer/Domain-Whitelist/24h-Cooldown in `rust-core/src/updater.rs`, verifiziert SHA-256 gegen GitHubs `digest`-Feld und startet den System-Paketinstaller).
+  - **`play` (für Google-Play-App-Bundle `.aab`):** Enthält in `app/src/play/java/de/schichtwecker/app/AppUpdater.kt` ein reines No-Op (`IS_SUPPORTED = false`) und **weder** `INTERNET` **noch** `REQUEST_INSTALL_PACKAGES` (100 % Google-Play-Richtlinien-konform & offline).
 
 ```bash
-# Rust-Core Unit-Tests (DST Frühling/Herbst, Schaltjahr, Feiertage DE/AT/CH, Migration, Backup/ICS)
-cargo test
+# Rust-Core Unit-Tests & Clippy (DST Frühling/Herbst, Schaltjahr, Feiertage DE/AT/CH, Migration, Backup/ICS, GitHub-Updater)
+cargo test --locked
+cargo clippy --all-targets --locked -- -D warnings
 
-# JVM-Unit-Tests (inkl. echtem UniFFI-Roundtrip in RustCoreFfiTest) & Android-Lint
-./gradlew testDebugUnitTest lintDebug lintVitalRelease
+# JVM-Unit-Tests (inkl. echtem UniFFI-Roundtrip in RustCoreFfiTest) & Android-Lint für beide Flavors
+./gradlew testGithubDebugUnitTest testPlayDebugUnitTest lintGithubDebug lintPlayDebug lintVitalGithubRelease lintVitalPlayRelease
 
 # Debug-APK bauen (führt generateUniFFIBindings & buildRustAndroidJniLibs automatisch aus)
-./gradlew assembleDebug
+./gradlew assembleGithubDebug
 
-# Signierte Release-APK & Play-Store App-Bundle (AAB) bauen
-./gradlew assembleRelease bundleRelease
+# Signierte GitHub-Release-APK (mit GitHub-Updater) & Play-Store App-Bundle (AAB, ohne Updater) bauen
+./gradlew assembleGithubRelease bundlePlayRelease
 ```
 
 - **Versionierung:** `versionCode` und `versionName` ausschließlich in `app/build.gradle.kts` pflegen (v2.0.0 startet bei `versionCode = 200`).
-- **CI (`.github/workflows/build.yml`):** Führt auf jedem Push/PR `cargo test --locked`, `testDebugUnitTest`, `lintDebug`, `lintVitalRelease` und `assembleDebug` mit `Swatinem/rust-cache@v2` und `gradle/actions/setup-gradle@v4` aus; bei Tag `v*` baut und signiert der `release`-Job APK + AAB, verifiziert die Signaturen (`apksigner` + `jarsigner`) und veröffentlicht das GitHub-Release.
+- **CI (`.github/workflows/build.yml`):** Führt auf jedem Push/PR `cargo test --locked`, `cargo clippy --all-targets --locked -- -D warnings`, Unit-Tests & Lint für beide Flavors sowie `assembleGithubDebug` aus; bei Tag `v*` baut und signiert der `release`-Job `assembleGithubRelease` (APK) + `bundlePlayRelease` (AAB), prüft Signaturen (`apksigner` + `jarsigner`) sowie die Freiheit des Play-Bundles von `INTERNET`/`REQUEST_INSTALL_PACKAGES` und veröffentlicht das GitHub-Release.

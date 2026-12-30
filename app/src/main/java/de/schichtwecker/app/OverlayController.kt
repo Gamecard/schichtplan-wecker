@@ -404,7 +404,17 @@ class OverlayController(
                     onStateMutated()
                     closeDaySheet()
                 } catch (_: CoreException.AlarmInPast) {
-                    toast("⚠️ ${eng.translate("sheet.set_failed")}")
+                    val hhmm = String.format(
+                        Locale.ROOT,
+                        "%02d:%02d",
+                        selectedTime.hour.toInt(),
+                        selectedTime.minute.toInt()
+                    )
+                    val fmtTime = eng.translate("format.time").replace("{time}", hhmm)
+                    val msg = eng.translate("sheet.past")
+                        .replace("{time}", fmtTime)
+                        .replace("{date}", vm.dateShort)
+                    toast("⚠️ $msg")
                 } catch (e: Exception) {
                     toast(e.localizedMessage ?: eng.translate("sheet.set_failed"))
                 }

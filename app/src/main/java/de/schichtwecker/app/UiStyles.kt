@@ -99,4 +99,27 @@ object UiStyles {
             insets
         }
     }
+
+    /**
+     * Wendet alle System-Bar- und Display-Cutout-Insets (oben, unten, links, rechts) auf ein
+     * Vollbild-Container-Layout an (z. B. `AlarmActivity` im Hoch- und Querformat).
+     */
+    fun applySystemBarsInsets(view: View) {
+        val baseLeft = view.paddingLeft
+        val baseTop = view.paddingTop
+        val baseRight = view.paddingRight
+        val baseBottom = view.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(view) { v, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            v.setPadding(
+                baseLeft + bars.left,
+                baseTop + bars.top,
+                baseRight + bars.right,
+                baseBottom + bars.bottom
+            )
+            insets
+        }
+    }
 }

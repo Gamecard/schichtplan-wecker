@@ -156,6 +156,12 @@ class MainActivity : ComponentActivity() {
         writePendingExportToUri(uri, "native.toast.profileSaved")
     }
 
+    private val languageTemplateSaver = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        writePendingExportToUri(uri, "native.toast.langSaved")
+    }
+
     private val calendarSaver = registerForActivityResult(
         ActivityResultContracts.CreateDocument("text/calendar")
     ) { uri: Uri? ->
@@ -286,7 +292,16 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         AlarmCoordinator.syncNextAlarm(this)
         refreshAllVisible()
+        AppUpdater.onActivityResumed(this)
     }
+
+    fun isWizardCurrentlyOpen(): Boolean = ::overlays.isInitialized && overlays.isWizardOpen
+
+    fun installedVersionName(): String =
+        runCatching { packageManager.getPackageInfo(packageName, 0).versionName }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: "2.2.0"
 
     override fun onDestroy() {
         overlays.disposeAll()
@@ -425,7 +440,7 @@ class MainActivity : ComponentActivity() {
             val eng = engine()
             val json = eng.exportLanguageTemplate()
             pendingExportText = json
-            runCatching { profileSaver.launch("schichtwecker-sprache.json") }
+            runCatching { languageTemplateSaver.launch("schichtwecker-sprache.json") }
                 .onFailure { toast(eng.translate("native.toast.fileDialogUnavailable")) }
         }
         binding.tabSchicht.btnImportLang.setOnClickListener {
@@ -433,10 +448,18 @@ class MainActivity : ComponentActivity() {
                 .onFailure { toast(engine().translate("native.toast.fileDialogUnavailable")) }
         }
         binding.tabSchicht.btnStartWizard.setOnClickListener { overlays.openWizard() }
+        binding.tabSchicht.btnCheckUpdate.setOnClickListener {
+            val eng = engine()
+            AppUpdater.checkForUpdate(this, manual = true) { checking ->
+                binding.tabSchicht.btnCheckUpdate.isEnabled = !checking
+                binding.tabSchicht.btnCheckUpdate.text =
+                    eng.translate(if (checking) "update.checking" else "update.check_btn")
+            }
+        }
         binding.tabSchicht.linkLicenses.setOnClickListener { overlays.openLicenses() }
         binding.tabSchicht.linkPrivacy.setOnClickListener {
             val eng = engine()
-            val isDe = eng.translate("nav.wecker") == "Wecker"
+            val isDe = eng.effectiveLanguageCode() == "de"
             val url = if (isDe) PRIVACY_URL_DE else PRIVACY_URL_EN
             runCatching { startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
                 .onFailure { toast(eng.translate("native.toast.noBrowser").replace("{url}", url)) }
@@ -1498,6 +1521,21 @@ class MainActivity : ComponentActivity() {
         s.btnExportLang.text = vm.exportLangBtn
         s.btnImportLang.text = vm.importLangBtn
         s.btnStartWizard.text = vm.startWizardBtn
+        if (AppUpdater.IS_SUPPORTED) {
+            s.schichtUpdateBox.visibility = View.VISIBLE
+            if (s.btnCheckUpdate.isEnabled) {
+                s.btnCheckUpdate.text = vm.updateCheckBtn
+            }
+            s.switchAutoUpdate.setOnCheckedChangeListener(null)
+            s.switchAutoUpdate.text = vm.updateAutoLabel
+            s.switchAutoUpdate.isChecked = vm.updateAutoEnabled
+            s.switchAutoUpdate.setOnCheckedChangeListener { _, checked ->
+                eng.setAutoCheckUpdates(checked)
+                onStateMutated()
+            }
+        } else {
+            s.schichtUpdateBox.visibility = View.GONE
+        }
         s.btnResetAll.text = vm.resetAllBtn
         s.linkPrivacy.text = vm.privacyLinkLabel
         s.linkLicenses.text = vm.licensesLinkLabel
@@ -1537,7 +1575,7 @@ class MainActivity : ComponentActivity() {
                 .show()
         }
 
-        val verName = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "2.1.1"
+        val verName = installedVersionName()
         s.appVersionFooter.text = "Schichtwecker $verName"
     }
 

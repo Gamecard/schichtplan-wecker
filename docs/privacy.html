@@ -26,12 +26,13 @@
 <main>
 <p class="lang">English · <a href="datenschutz.html" hreflang="de">Deutsch</a></p>
 <h1>Privacy Policy</h1>
-<p class="stand">“Schichtwecker” app (Android) · Last updated: 31 October 2026</p>
+<p class="stand">“Schichtwecker” app (Android) · Last updated: 30 December 2026</p>
 
 <div class="kurz">
-  <strong>In short:</strong> The app does not collect any personal data, does not send anything to the internet and
-  contains no ads, analytics or tracking tools. Everything you enter stays on your device.
-  The app has no internet permission and therefore cannot technically send any data at all.
+  <strong>In short:</strong> The app does not collect any personal data, never sends your shift schedule to the internet
+  and contains no ads, analytics or tracking tools. Everything you enter stays on your device.
+  The Google Play version has no internet permission at all; the GitHub APK edition connects directly to GitHub
+  solely for its optional update check.
 </div>
 
 <h2>1. Controller</h2>
@@ -67,6 +68,7 @@
   <tr><th>Foreground service (media playback)</th><td>Play the alarm sound until you turn it off or snooze</td></tr>
   <tr><th>Vibration, keep awake</th><td>Vibrate and keep the device awake while the alarm rings</td></tr>
   <tr><th>Run at startup</th><td>Reschedule alarms after the device restarts</td></tr>
+  <tr><th>Internet &amp; install packages (GitHub APK edition only)</th><td>Optionally check GitHub Releases (<code>api.github.com</code> / <code>github.com</code>) for a newer app version (manually or at most once a day on launch, can be disabled at any time) and download the signed update at your request. No shift data or usage data is transmitted; for technical reasons GitHub processes the request’s IP address and User-Agent under GitHub’s own privacy policy. The Google Play version does not include these permissions.</td></tr>
 </table>
 
 <h2>5. Backup and export by you</h2>

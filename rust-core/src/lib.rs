@@ -12,6 +12,7 @@ pub mod schedule;
 pub mod storage;
 pub mod time_tz;
 pub mod ui_views;
+pub mod updater;
 
 use std::path::Path;
 use std::sync::RwLock;
@@ -19,10 +20,10 @@ use std::sync::RwLock;
 pub use crate::model::{
     ALLOWED_PRE_ALARM_MINUTES, ALLOWED_SNOOZE_MINUTES, ActiveSnooze, AlarmBehavior,
     AlarmTriggerKind, AppState, CalendarWeekRow, CoreError, Country, DayScheduleInfo,
-    DstResolution, ExceptionKind, FreeDayAlarmConfig, HolidayAlarmConfig, IcsExportResult,
-    LanguageOption, LocalDate, MAX_WEEKS, ManualAlarm, MigrationReport, MonthCalendarView,
-    NextAlarmSpec, PROFILE_FORMAT_VERSION, RegionOption, ShiftAlarmRule, ShiftException, ShiftType,
-    StartMode, ThemeMode, VisualDesign, WallTime, WidgetSummary,
+    DstResolution, ExceptionKind, FreeDayAlarmConfig, GithubUpdateInfo, HolidayAlarmConfig,
+    IcsExportResult, LanguageOption, LocalDate, MAX_WEEKS, ManualAlarm, MigrationReport,
+    MonthCalendarView, NextAlarmSpec, PROFILE_FORMAT_VERSION, RegionOption, ShiftAlarmRule,
+    ShiftException, ShiftType, StartMode, ThemeMode, VisualDesign, WallTime, WidgetSummary,
 };
 
 pub use crate::ui_views::{
@@ -201,7 +202,14 @@ impl SchichtplanEngine {
     ) -> Result<Option<NextAlarmSpec>, CoreError> {
         let tz = parse_tz(&tz_id)?;
         let mut guard = self.inner.write().expect("RwLock vergiftet");
-        let today_ymd = LocalDate::from_naive(local_date_at(now_utc_ms, tz)).format_ymd();
+        let today_naive = local_date_at(now_utc_ms, tz);
+        let today_ymd = LocalDate::from_naive(today_naive).format_ymd();
+        let min_override_ymd = LocalDate::from_naive(
+            today_naive
+                .checked_sub_days(chrono::Days::new(400))
+                .unwrap_or(today_naive),
+        )
+        .format_ymd();
         let mut dirty = false;
 
         if guard
@@ -238,11 +246,12 @@ impl SchichtplanEngine {
             dirty = true;
         }
 
+        // Vergangene Schichttausche bleiben ~400 Tage für Kalender-Rückblick / Stundenzettel erhalten.
         let before_ov = guard.state.day_overrides.len();
         guard
             .state
             .day_overrides
-            .retain(|ymd, _| ymd.as_str() >= today_ymd.as_str());
+            .retain(|ymd, _| ymd.as_str() >= min_override_ymd.as_str());
         if guard.state.day_overrides.len() != before_ov {
             dirty = true;
         }
@@ -989,6 +998,39 @@ impl SchichtplanEngine {
         guard.translator().t_plural(&key, count, &[])
     }
 
+    /// Liefert den aktuell aufgelösten Sprachcode (z. B. `"de"`, `"en"`, `"tr"`, `"ru"`, `"pl"`).
+    pub fn effective_language_code(&self) -> String {
+        let guard = self.inner.read().expect("RwLock vergiftet");
+        guard.translator().base_lang
+    }
+
+    // ── GitHub-Release-Updater (`github`-Variante) ─────────────────────────
+
+    pub fn set_auto_check_updates(&self, enabled: bool) -> Result<(), CoreError> {
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        guard.state.auto_check_updates = enabled;
+        persist_state_atomic(&self.paths, &guard.state)
+    }
+
+    pub fn should_auto_check_updates(&self, now_utc_ms: i64) -> bool {
+        let guard = self.inner.read().expect("RwLock vergiftet");
+        updater::should_run_auto_update_check(&guard.state, now_utc_ms)
+    }
+
+    pub fn record_update_check(&self, now_utc_ms: i64) -> Result<(), CoreError> {
+        let mut guard = self.inner.write().expect("RwLock vergiftet");
+        guard.state.last_update_check_utc_ms = now_utc_ms;
+        persist_state_atomic(&self.paths, &guard.state)
+    }
+
+    pub fn evaluate_github_release(
+        &self,
+        current_version: String,
+        release_json: String,
+    ) -> Result<Option<GithubUpdateInfo>, CoreError> {
+        updater::evaluate_github_release_json(&current_version, &release_json)
+    }
+
     // ── Profil-Backup (Format 2) & Kalender-Export (.ics) ──────────────────
 
     pub fn export_profile_json(&self, now_utc_ms: i64, tz_id: String) -> Result<String, CoreError> {
@@ -1708,5 +1750,206 @@ mod tests {
                 time: None,
             }
         );
+    }
+
+    #[test]
+    fn dst_gap_shifted_time_is_displayed_consistently_in_banner_and_alarm_lists() {
+        let engine = SchichtplanEngine::new_in_memory("de".to_string());
+        engine
+            .set_start_date(LocalDate::new(2027, 3, 22), StartMode::IsoWeek)
+            .unwrap();
+        engine
+            .set_pattern(1, vec![ShiftType::Early; 7], true)
+            .unwrap();
+        engine
+            .set_shift_alarm(ShiftType::Early, true, WallTime::new(2, 30))
+            .unwrap();
+
+        let now_ms = chrono::DateTime::parse_from_rfc3339("2027-03-28T00:00:00Z")
+            .unwrap()
+            .timestamp_millis();
+        let tz = "Europe/Berlin".to_string();
+
+        let plan_vm = engine.get_plan_tab_view(2027, 3, now_ms, tz.clone()).unwrap();
+        assert!(plan_vm.next_alarm_classic_html.contains("03:00"));
+        assert_eq!(plan_vm.preview_alarms[0].time_text, "03:00");
+
+        let all_vm = engine.get_all_alarms_view(now_ms, tz).unwrap();
+        assert_eq!(all_vm.groups[0].items[0].time_text, "03:00");
+    }
+
+    #[test]
+    fn acknowledge_alarm_preserves_recent_day_overrides_and_prunes_ancient_ones() {
+        let engine = SchichtplanEngine::new_in_memory("de".to_string());
+        engine
+            .set_start_date(LocalDate::new(2027, 1, 4), StartMode::IsoWeek)
+            .unwrap();
+        engine
+            .set_pattern(1, vec![ShiftType::Early; 7], true)
+            .unwrap();
+        engine
+            .set_shift_alarm(ShiftType::Early, true, WallTime::new(6, 0))
+            .unwrap();
+
+        // Gestriger Tausch im selben Monat + über 2 Jahre alter Tausch
+        engine
+            .set_day_override(LocalDate::new(2027, 1, 14), Some(ShiftType::Late))
+            .unwrap();
+        engine
+            .set_day_override(LocalDate::new(2024, 5, 10), Some(ShiftType::Night))
+            .unwrap();
+
+        let fire_ms = chrono::DateTime::parse_from_rfc3339("2027-01-15T06:00:00+01:00")
+            .unwrap()
+            .timestamp_millis();
+        engine
+            .acknowledge_alarm_fired(
+                "shift-2027-01-15-t2".to_string(),
+                fire_ms,
+                "Europe/Berlin".to_string(),
+            )
+            .unwrap();
+
+        let ovs = engine.get_state().day_overrides;
+        assert_eq!(ovs.get("2027-01-14"), Some(&ShiftType::Late));
+        assert!(!ovs.contains_key("2024-05-10"));
+    }
+
+    #[test]
+    fn manual_custom_alarm_supersedes_auto_holiday_and_free_day_alarm_on_same_date() {
+        let engine = SchichtplanEngine::new_in_memory("de".to_string());
+        engine
+            .set_start_date(LocalDate::new(2026, 12, 28), StartMode::IsoWeek)
+            .unwrap();
+        engine
+            .set_pattern(1, vec![ShiftType::Empty; 7], true)
+            .unwrap();
+
+        let now_ms = chrono::DateTime::parse_from_rfc3339("2027-01-01T00:30:00+01:00")
+            .unwrap()
+            .timestamp_millis();
+        let tz = "Europe/Berlin".to_string();
+
+        // Zuerst Einzelwecker am Feiertag (01.01.) und freien Tag (04.01.) stellen, danach Auto-Wecker aktivieren
+        engine
+            .set_manual_alarm(
+                LocalDate::new(2027, 1, 1),
+                WallTime::new(10, 0),
+                None,
+                now_ms,
+                tz.clone(),
+            )
+            .unwrap();
+        engine
+            .set_manual_alarm(
+                LocalDate::new(2027, 1, 4),
+                WallTime::new(8, 30),
+                None,
+                now_ms,
+                tz.clone(),
+            )
+            .unwrap();
+
+        engine
+            .set_holiday_alarm(HolidayAlarmConfig {
+                enabled: true,
+                time: Some(WallTime::new(9, 0)),
+            })
+            .unwrap();
+        engine
+            .set_free_day_alarm(FreeDayAlarmConfig {
+                enabled: true,
+                time: WallTime::new(7, 0),
+                weekdays: vec![0, 1, 2, 3, 4],
+            })
+            .unwrap();
+
+        let alarms = engine.list_upcoming_alarms(now_ms, tz, 5).unwrap();
+        let jan1: Vec<_> = alarms
+            .iter()
+            .filter(|a| a.wall_date == LocalDate::new(2027, 1, 1))
+            .collect();
+        let jan4: Vec<_> = alarms
+            .iter()
+            .filter(|a| a.wall_date == LocalDate::new(2027, 1, 4))
+            .collect();
+        assert_eq!(jan1.len(), 1);
+        assert_eq!(jan1[0].alarm_key, "custom-2027-01-01");
+        assert_eq!(jan4.len(), 1);
+        assert_eq!(jan4[0].alarm_key, "custom-2027-01-04");
+    }
+
+    #[test]
+    fn github_updater_evaluates_versions_hashes_urls_and_cooldown() {
+        let engine = SchichtplanEngine::new_in_memory("de".to_string());
+        let sha = "a3f0c81294b76e5d1029384756abcdef0123456789abcdef0123456789abcdef";
+        let release_json = format!(
+            r#"{{
+                "tag_name": "v2.2.0",
+                "draft": false,
+                "prerelease": false,
+                "html_url": "https://github.com/Gamecard/schichtplan-wecker/releases/tag/v2.2.0",
+                "body": "- Fix Sperrbildschirm\r\n- GitHub-Updater",
+                "assets": [
+                    {{
+                        "name": "Schichtwecker-2.2.0.apk",
+                        "size": 3145728,
+                        "digest": "sha256:{sha}",
+                        "browser_download_url": "https://github.com/Gamecard/schichtplan-wecker/releases/download/v2.2.0/Schichtwecker-2.2.0.apk"
+                    }}
+                ]
+            }}"#
+        );
+
+        let info = engine
+            .evaluate_github_release("2.1.1".to_string(), release_json.clone())
+            .unwrap()
+            .expect("v2.2.0 muss als neuer als 2.1.1 erkannt werden");
+        assert_eq!(info.version_name, "2.2.0");
+        assert_eq!(info.asset_name, "Schichtwecker-2.2.0.apk");
+        assert_eq!(info.asset_size_bytes, 3_145_728);
+        assert_eq!(info.sha256_hex.as_deref(), Some(sha));
+        assert_eq!(info.release_notes, "- Fix Sperrbildschirm\n- GitHub-Updater");
+
+        // Gleiche oder neuere installierte Version -> None
+        assert!(
+            engine
+                .evaluate_github_release("2.2.0".to_string(), release_json.clone())
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            engine
+                .evaluate_github_release("2.3.0".to_string(), release_json)
+                .unwrap()
+                .is_none()
+        );
+
+        // Fremde oder unverschlüsselte Download-Domain muss abgewiesen werden
+        let untrusted = r#"{
+            "tag_name": "v9.9.9",
+            "draft": false,
+            "prerelease": false,
+            "assets": [{
+                "name": "Schichtwecker-9.9.9.apk",
+                "size": 1000,
+                "browser_download_url": "https://evil.example.com/Schichtwecker-9.9.9.apk"
+            }]
+        }"#;
+        assert!(
+            engine
+                .evaluate_github_release("2.1.1".to_string(), untrusted.to_string())
+                .unwrap()
+                .is_none()
+        );
+
+        // 24h-Auto-Check-Intervall & Schalter
+        let t0 = 1_800_000_000_000_i64;
+        assert!(engine.should_auto_check_updates(t0));
+        engine.record_update_check(t0).unwrap();
+        assert!(!engine.should_auto_check_updates(t0 + 3_600_000));
+        assert!(engine.should_auto_check_updates(t0 + 24 * 3_600_000));
+        engine.set_auto_check_updates(false).unwrap();
+        assert!(!engine.should_auto_check_updates(t0 + 48 * 3_600_000));
     }
 }

@@ -492,6 +492,16 @@ pub struct AppState {
     pub theme: ThemeMode,
     pub design: VisualDesign,
     pub wizard_done: bool,
+    /// Automatische GitHub-Update-Prüfung beim Öffnen der App (nur `github`-Variante, max. 1× täglich).
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
+    /// Zeitstempel (UTC-ms) der letzten automatischen Update-Prüfung.
+    #[serde(default)]
+    pub last_update_check_utc_ms: i64,
+}
+
+const fn default_true() -> bool {
+    true
 }
 
 impl Default for AppState {
@@ -540,6 +550,8 @@ impl Default for AppState {
             theme: ThemeMode::System,
             design: VisualDesign::Classic,
             wizard_done: false,
+            auto_check_updates: true,
+            last_update_check_utc_ms: 0,
         }
     }
 }
@@ -605,6 +617,30 @@ pub struct NextAlarmSpec {
     pub message: String,
     pub is_auto: bool,
     pub behavior: AlarmBehavior,
+}
+
+impl NextAlarmSpec {
+    /// Effektive lokale Wanduhrzeit (berücksichtigt `GapShifted` bei Frühjahrs-Sommerzeitsprung).
+    pub fn effective_wall_time(&self) -> WallTime {
+        match self.dst_resolution {
+            DstResolution::GapShifted { effective_time } => effective_time,
+            _ => self.wall_time,
+        }
+    }
+}
+
+/// Informationen über ein verfügbares GitHub-Release-Update (`github`-Build-Variante).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct GithubUpdateInfo {
+    pub tag_name: String,
+    pub version_name: String,
+    pub asset_name: String,
+    pub download_url: String,
+    pub asset_size_bytes: u64,
+    /// Erwarteter SHA-256-Hex-Digest (64 Zeichen) aus dem GitHub-API-Feld `digest`, falls vorhanden.
+    pub sha256_hex: Option<String>,
+    pub release_notes: String,
+    pub html_url: String,
 }
 
 /// Berechneter Tagesstatus für Kalender, Tages-Sheet und Widget.

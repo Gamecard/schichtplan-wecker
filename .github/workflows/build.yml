@@ -1,7 +1,9 @@
-# Prüft jeden Push & PR: Rust-Core-Tests (cargo test), Kotlin/UniFFI-Unit-Tests,
-# Android-Lint (lintDebug + lintVitalRelease) sowie Debug-APK-Build.
-# Bei einem Versions-Tag (z. B. v2.0.0) zusätzlich: signierte Release-APK & Play-Store-AAB
-# bauen, Signatur verifizieren und APK als GitHub-Release veröffentlichen.
+# Prüft jeden Push & PR: Rust-Core-Tests (cargo test + clippy), Kotlin/UniFFI-Unit-Tests,
+# Android-Lint (github & play, Debug + VitalRelease) sowie Debug-APK-Build.
+# Bei einem Versions-Tag (z. B. v2.2.0) zusätzlich:
+# - signierte GitHub-Release-APK (`assembleGithubRelease`, mit In-App-GitHub-Updater)
+# - signiertes Play-Store-AAB (`bundlePlayRelease`, offline ohne Self-Updater/INTERNET)
+# bauen, Signaturen & Play-Berechtigungsfreiheit prüfen und APK als GitHub-Release veröffentlichen.
 # Benötigte Secrets (Repo → Settings → Secrets → Actions):
 #   KEYSTORE_BASE64    base64 des release.jks
 #   KEYSTORE_PASSWORD  storePassword
@@ -24,16 +26,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Rust-Toolchain & Android-Targets installieren
+      - name: Rust-Toolchain, Clippy & Android-Targets installieren
         uses: dtolnay/rust-toolchain@stable
         with:
+          components: clippy
           targets: aarch64-linux-android,x86_64-linux-android
 
       - name: Cargo-Registry & Build-Cache
         uses: Swatinem/rust-cache@v2
 
-      - name: Rust-Core Unit-Tests
-        run: cargo test --locked
+      - name: Rust-Core Unit-Tests & Clippy
+        run: |
+          cargo test --locked
+          cargo clippy --all-targets --locked -- -D warnings
 
       - uses: actions/setup-java@v6
         with:
@@ -49,19 +54,19 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36.1" "ndk;28.2.13676358" > /dev/null
           test -f "$ANDROID_HOME/ndk/28.2.13676358/source.properties"
 
-      - name: Unit-Tests, Lint (Debug + VitalRelease) und Debug-APK
-        run: ./gradlew testDebugUnitTest lintDebug lintVitalRelease assembleDebug
+      - name: Unit-Tests, Lint (github + play, Debug + VitalRelease) und GitHub-Debug-APK
+        run: ./gradlew testGithubDebugUnitTest testPlayDebugUnitTest lintGithubDebug lintPlayDebug lintVitalGithubRelease lintVitalPlayRelease assembleGithubDebug
 
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: lint-bericht
-          path: app/build/reports/lint-results-debug.html
+          path: app/build/reports/lint-results-githubDebug.html
 
       - uses: actions/upload-artifact@v7
         with:
-          name: app-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: app-github-debug
+          path: app/build/outputs/apk/github/debug/app-github-debug.apk
 
   release:
     needs: check
@@ -118,24 +123,28 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36.1" "ndk;28.2.13676358" > /dev/null
           test -f "$ANDROID_HOME/ndk/28.2.13676358/source.properties"
 
-      - name: Release-APK & App-Bundle (AAB) bauen und Signatur prüfen
+      - name: GitHub-Release-APK & Play-Store-AAB bauen, Signaturen & Play-Manifest prüfen
         run: |
-          ./gradlew assembleRelease bundleRelease
+          ./gradlew assembleGithubRelease bundlePlayRelease
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n1)
-          "$APKSIGNER" verify app/build/outputs/apk/release/app-release.apk
-          jarsigner -verify app/build/outputs/bundle/release/app-release.aab > /dev/null
+          "$APKSIGNER" verify app/build/outputs/apk/github/release/app-github-release.apk
+          jarsigner -verify app/build/outputs/bundle/playRelease/app-play-release.aab > /dev/null
+          if unzip -p app/build/outputs/bundle/playRelease/app-play-release.aab base/manifest/AndroidManifest.xml | strings | grep -Eq 'REQUEST_INSTALL_PACKAGES|android\.permission\.INTERNET'; then
+            echo "::error::Play-Store-AAB enthält unzulässige Updater-/Internet-Berechtigungen!"
+            exit 1
+          fi
 
       - uses: actions/upload-artifact@v7
         with:
-          name: app-release-aab
-          path: app/build/outputs/bundle/release/app-release.aab
+          name: app-play-release-aab
+          path: app/build/outputs/bundle/playRelease/app-play-release.aab
 
       - name: GitHub-Release veröffentlichen
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           APK="Schichtwecker-${GITHUB_REF_NAME#v}.apk"
-          cp app/build/outputs/apk/release/app-release.apk "$APK"
+          cp app/build/outputs/apk/github/release/app-github-release.apk "$APK"
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             if gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' | grep -Fxq "$APK"; then
               echo "Release $GITHUB_REF_NAME enthält $APK bereits – vorhandene Datei bleibt unverändert."

@@ -194,7 +194,7 @@ pub fn collect_upcoming_alarms(
                 candidates.push(NextAlarmSpec {
                     alarm_key: manual.alarm_key.clone(),
                     trigger_utc_ms: resolved.utc_ms,
-                    wall_date: manual.date,
+                    wall_date: resolved.effective_date,
                     wall_time: manual.time,
                     dst_resolution: resolved.dst_resolution,
                     kind,
@@ -222,6 +222,7 @@ pub fn collect_upcoming_alarms(
             continue;
         }
         let ymd = info.date.format_ymd();
+        let custom_day_key = format!("custom-{ymd}");
         let is_holiday = info.holiday_id.is_some();
 
         // 3.0) Eigener Feiertags-Wecker hat Vorrang vor allen anderen automatischen Weckern:
@@ -235,6 +236,7 @@ pub fn collect_upcoming_alarms(
                 let hol_key = format!("holiday-{ymd}");
                 if !suppressed.contains(hol_key.as_str())
                     && !manual_keys.contains(hol_key.as_str())
+                    && !manual_keys.contains(custom_day_key.as_str())
                 {
                     let resolved = resolve_wall_clock_to_utc_ms(day, hol_time, tz);
                     if resolved.utc_ms > now_utc_ms {
@@ -250,7 +252,7 @@ pub fn collect_upcoming_alarms(
                         candidates.push(NextAlarmSpec {
                             alarm_key: hol_key,
                             trigger_utc_ms: resolved.utc_ms,
-                            wall_date: info.date,
+                            wall_date: resolved.effective_date,
                             wall_time: hol_wall_time,
                             dst_resolution: resolved.dst_resolution,
                             kind: AlarmTriggerKind::Holiday,
@@ -285,7 +287,7 @@ pub fn collect_upcoming_alarms(
                     candidates.push(NextAlarmSpec {
                         alarm_key: main_key.clone(),
                         trigger_utc_ms: resolved.utc_ms,
-                        wall_date: info.date,
+                        wall_date: resolved.effective_date,
                         wall_time: rule.time,
                         dst_resolution: resolved.dst_resolution,
                         kind: AlarmTriggerKind::Shift {
@@ -325,7 +327,7 @@ pub fn collect_upcoming_alarms(
                         candidates.push(NextAlarmSpec {
                             alarm_key: pre_key,
                             trigger_utc_ms: resolved.utc_ms,
-                            wall_date: LocalDate::from_naive(pre_naive.date()),
+                            wall_date: resolved.effective_date,
                             wall_time: WallTime::from_naive(pre_naive.time()),
                             dst_resolution: resolved.dst_resolution,
                             kind: AlarmTriggerKind::Shift {
@@ -351,7 +353,10 @@ pub fn collect_upcoming_alarms(
             && let Ok(free_time) = state.free_day_alarm.time.to_naive()
         {
             let free_key = format!("free-day-{ymd}");
-            if !suppressed.contains(free_key.as_str()) && !manual_keys.contains(free_key.as_str()) {
+            if !suppressed.contains(free_key.as_str())
+                && !manual_keys.contains(free_key.as_str())
+                && !manual_keys.contains(custom_day_key.as_str())
+            {
                 let resolved = resolve_wall_clock_to_utc_ms(day, free_time, tz);
                 if resolved.utc_ms > now_utc_ms {
                     let display_name = tr.t("alarm.free_day", &[]);
@@ -360,7 +365,7 @@ pub fn collect_upcoming_alarms(
                     candidates.push(NextAlarmSpec {
                         alarm_key: free_key,
                         trigger_utc_ms: resolved.utc_ms,
-                        wall_date: info.date,
+                        wall_date: resolved.effective_date,
                         wall_time: state.free_day_alarm.time,
                         dst_resolution: resolved.dst_resolution,
                         kind: AlarmTriggerKind::FreeDay,
@@ -428,7 +433,7 @@ pub fn build_month_calendar(
             alarms_by_day
                 .entry(alarm.wall_date)
                 .or_default()
-                .push(alarm.wall_time);
+                .push(alarm.effective_wall_time());
         }
     }
 
@@ -449,7 +454,7 @@ pub fn build_month_calendar(
         let Some(next) = cur.succ_opt() else { break };
         cur = next;
     }
-    while !flat_cells.len().is_multiple_of(7) {
+    while flat_cells.len() % 7 != 0 {
         flat_cells.push(None);
     }
 
@@ -537,10 +542,7 @@ pub fn build_widget_summary(
             1 => tr.t("native.widget.dayTomorrow", &[]),
             _ => tr.format_widget_date(alarm_date),
         };
-        let time_str = match next.dst_resolution {
-            DstResolution::GapShifted { effective_time } => effective_time.format_hhmm(),
-            _ => next.wall_time.format_hhmm(),
-        };
+        let time_str = next.effective_wall_time().format_hhmm();
         tr.t(
             "native.widget.nextAlarm",
             &[

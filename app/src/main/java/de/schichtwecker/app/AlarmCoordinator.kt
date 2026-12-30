@@ -149,6 +149,24 @@ object AlarmCoordinator {
         )
     }
 
+    /** Plant einen Schlummer-Durchlauf für den 15-Sekunden-Testwecker ein, ohne `state.json` oder den Schichtwecker zu berühren. */
+    fun scheduleTestSnooze(context: Context, message: String, snoozeMinutes: Int): Boolean {
+        val app = context.applicationContext
+        val state = CoreHolder.get(app).getState()
+        val mins = snoozeMinutes.coerceIn(1, 60)
+        return armRawSystemAlarm(
+            context = app,
+            requestCode = TEST_ALARM_REQUEST_CODE,
+            triggerUtcMs = System.currentTimeMillis() + mins * 60_000L,
+            key = TEST_ALARM_KEY,
+            message = message,
+            snoozeMinutes = mins,
+            risingVolume = state.behavior.risingVolume,
+            vibrateOnly = state.behavior.vibrateOnly,
+            ringtoneUri = state.behavior.customRingtoneUri
+        )
+    }
+
     /** Entfernt den aktiven System-Wecker (z. B. bei „Alles zurücksetzen“). */
     @Synchronized
     fun cancelArmedAlarm(context: Context) {

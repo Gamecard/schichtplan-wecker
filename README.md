@@ -20,6 +20,7 @@ Eine extrem schlanke, zuverlässige Android-App zur Verwaltung von Schichtpläne
 - **Feiertage (DE / AT / CH)** – Automatische Berechnung für Deutschland (16 Bundesländer), Österreich (9 Bundesländer) und die Schweiz (26 Kantone inkl. 35 Teilgebieten)
 - **Mehrsprachig** – Deutsch, Englisch, Türkisch, Russisch, Polnisch sowie Import eigener Sprachdateien (`custom.json`)
 - **Design** – Helles/dunkles Material-3-Design (Edge-to-Edge) sowie verstecktes „Weckerchen“-Anime-Design (Antippen der Versionsnummer)
+- **In-App-GitHub-Updater (`github`-APK-Variante)** – Direkte Update-Suche über GitHub Releases (manuell per Button oder abschaltbar max. 1× täglich beim Öffnen) mit SHA-256-Prüfsummenverifikation; das Play-Store-Bundle (`play`-Variante) bleibt komplett ohne Self-Updater und ohne Internet-Berechtigung
 - **Nahtloses Upgrade von v1.x** – Einmalige, Direct-Boot-sichere Migration übernimmt bestehende Schichtpläne, Urlaube, Weckzeiten und Einstellungen aus v1.21 verlustfrei und räumt alte v1-PendingIntents restlos auf
 
 ## Architektur & Technologie
@@ -100,20 +101,21 @@ Voraussetzungen lokal:
 Wichtige Befehle:
 
 ```bash
-# 1. Rust-Core Unit-Tests (inkl. Sommer-/Winterzeit, Schaltjahr, Feiertage, Migration)
-cargo test
+# 1. Rust-Core Unit-Tests & Clippy (inkl. Sommer-/Winterzeit, Schaltjahr, Feiertage, Migration, GitHub-Updater)
+cargo test --locked
+cargo clippy --all-targets --locked -- -D warnings
 
-# 2. Kotlin/UniFFI-JVM-Tests & Android-Lint (Debug + Release-Vital)
-./gradlew testDebugUnitTest lintDebug lintVitalRelease
+# 2. Kotlin/UniFFI-JVM-Tests & Android-Lint (github + play, Debug + Release-Vital)
+./gradlew testGithubDebugUnitTest testPlayDebugUnitTest lintGithubDebug lintPlayDebug lintVitalGithubRelease lintVitalPlayRelease
 
 # 3. Debug-APK bauen (kompiliert Rust-Core für arm64-v8a & x86_64 automatisch mit)
-./gradlew assembleDebug
+./gradlew assembleGithubDebug
 
-# 4. Release-APK & Play-Store App-Bundle (AAB) bauen
-./gradlew assembleRelease bundleRelease
+# 4. Signierte GitHub-Release-APK (mit Updater) & Play-Store App-Bundle (AAB, ohne Updater) bauen
+./gradlew assembleGithubRelease bundlePlayRelease
 ```
 
-GitHub Actions (`.github/workflows/build.yml`) führt bei jedem Push und Pull Request `cargo test --locked`, `testDebugUnitTest`, `lintDebug`, `lintVitalRelease` und `assembleDebug` mit Cargo- und Gradle-Caching aus. Bei einem Versions-Tag `v<versionName>` (z. B. `v2.0.0`) baut und verifiziert der `release`-Job zusätzlich die signierte Release-APK sowie das `.aab`-Bundle und veröffentlicht `Schichtwecker-<versionName>.apk` als GitHub-Release.
+GitHub Actions (`.github/workflows/build.yml`) führt bei jedem Push und Pull Request `cargo test --locked`, `cargo clippy`, Unit-Tests, Lint für beide Varianten und `assembleGithubDebug` mit Cargo- und Gradle-Caching aus. Bei einem Versions-Tag `v<versionName>` (z. B. `v2.2.0`) baut und verifiziert der `release`-Job zusätzlich die signierte GitHub-Release-APK sowie das `.aab`-Bundle für Google Play und veröffentlicht `Schichtwecker-<versionName>.apk` als GitHub-Release.
 
 ## Release-Signierung
 

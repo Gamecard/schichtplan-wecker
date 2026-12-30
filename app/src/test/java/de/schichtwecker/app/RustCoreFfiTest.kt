@@ -168,4 +168,38 @@ class RustCoreFfiTest {
         assertTrue(vm.holidayAlarm.enabled)
         assertEquals("09:15", vm.holidayAlarm.timeText)
     }
+
+    @Test
+    fun uniffi_github_updater_parses_release_digest_and_tracks_daily_cooldown() {
+        val engine = SchichtplanEngine.newInMemory("de")
+        val sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        val json = """
+            {
+              "tag_name": "v2.3.0",
+              "draft": false,
+              "prerelease": false,
+              "body": "Neu: GitHub-Updater",
+              "assets": [
+                {
+                  "name": "Schichtwecker-2.3.0.apk",
+                  "size": 2500000,
+                  "digest": "sha256:$sha",
+                  "browser_download_url": "https://github.com/Gamecard/schichtplan-wecker/releases/download/v2.3.0/Schichtwecker-2.3.0.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val info = engine.evaluateGithubRelease("2.2.0", json)
+        assertNotNull(info)
+        assertEquals("2.3.0", info!!.versionName)
+        assertEquals(sha, info.sha256Hex)
+
+        val now = 1_800_000_000_000L
+        assertTrue(engine.shouldAutoCheckUpdates(now))
+        engine.recordUpdateCheck(now)
+        assertEquals(false, engine.shouldAutoCheckUpdates(now + 1_000L))
+        engine.setAutoCheckUpdates(false)
+        assertEquals(false, engine.shouldAutoCheckUpdates(now + 90_000_000L))
+    }
 }

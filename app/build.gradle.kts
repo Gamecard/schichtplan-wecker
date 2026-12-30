@@ -15,7 +15,9 @@ interface ExecOpsProvider {
 
 val keystorePropsFile = rootProject.file("keystore.properties")
 val keystoreProps = Properties().apply {
-    if (keystorePropsFile.exists()) keystorePropsFile.inputStream().use { load(it) }
+    if (keystorePropsFile.isFile && keystorePropsFile.canRead()) {
+        keystorePropsFile.inputStream().use { load(it) }
+    }
 }
 
 fun resolveCargoEnv(): Map<String, String> {
@@ -125,9 +127,10 @@ val generateUniFFIBindings = tasks.register("generateUniFFIBindings") {
 
 android {
     signingConfigs {
-        if (keystorePropsFile.exists()) {
+        if (keystorePropsFile.isFile && keystorePropsFile.canRead()) {
             create("release") {
-                storeFile = rootProject.file(keystoreProps.getProperty("storeFile", "release.jks"))
+                val storeFileProp = keystoreProps.getProperty("storeFile", "release.jks")
+                storeFile = rootProject.file(storeFileProp)
                 storePassword = keystoreProps.getProperty("storePassword")
                 keyAlias = keystoreProps.getProperty("keyAlias", "release")
                 keyPassword = keystoreProps.getProperty("keyPassword")
@@ -146,14 +149,28 @@ android {
         applicationId = "de.schichtwecker.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 203
-        versionName = "2.1.1"
+        versionCode = 204
+        versionName = "2.2.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    // Zwei Vertriebsvarianten mit identischer applicationId & Signatur:
+    // - `github` (Standard für APK-Builds): direkter In-App-Updater über GitHub Releases (INTERNET + REQUEST_INSTALL_PACKAGES).
+    // - `play` (für Google-Play-AAB): komplett offline ohne Self-Updater & ohne INTERNET (100 % Play-Richtlinien-konform).
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("github") {
+            dimension = "distribution"
+            isDefault = true
+        }
+        create("play") {
+            dimension = "distribution"
+        }
     }
 
     buildTypes {

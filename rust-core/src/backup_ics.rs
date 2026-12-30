@@ -164,9 +164,11 @@ pub fn import_profile_json(
         language_setting: current.language_setting.clone(),
         ..AppState::default()
     };
-    // Eigener Klingelton ist gerätegebunden und bleibt beim Profil-Import erhalten
+    // Eigener Klingelton & Update-Prüfungsintervall sind gerätegebunden und bleiben beim Profil-Import erhalten
     next.behavior.custom_ringtone_uri = current.behavior.custom_ringtone_uri.clone();
     next.behavior.custom_ringtone_name = current.behavior.custom_ringtone_name.clone();
+    next.auto_check_updates = current.auto_check_updates;
+    next.last_update_check_utc_ms = current.last_update_check_utc_ms;
 
     apply_v1_state_object(&mut next, data, Some((now_utc_ms, tz)));
 

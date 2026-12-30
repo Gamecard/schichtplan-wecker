@@ -3,7 +3,6 @@ package de.schichtwecker.app
 import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder
 import android.animation.ValueAnimator
-import android.app.KeyguardManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -11,6 +10,7 @@ import android.util.Log
 import android.view.View
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.core.graphics.toColorInt
 import androidx.lifecycle.lifecycleScope
 import de.schichtwecker.app.databinding.ActivityAlarmBinding
@@ -54,12 +54,14 @@ class AlarmActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         Log.d(TAG, "AlarmActivity.onCreate()")
 
         configureLockscreenVisibility()
 
         binding = ActivityAlarmBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        UiStyles.applySystemBarsInsets(binding.alarmContent)
 
         val fallbackMessage = intent.getStringExtra(AlarmCoordinator.EXTRA_MESSAGE)
         if (AlarmService.ringing.value == null && fallbackMessage != null) {
@@ -73,7 +75,8 @@ class AlarmActivity : ComponentActivity() {
         applyDesignStyle(isAnime)
 
         val defaultDismiss = engine?.translate("native.alarm.dismiss") ?: "Aus"
-        binding.alarmBtnDismiss.text = defaultDismiss.uppercase(Locale.getDefault())
+        val appLocale = engine?.let { Locale.forLanguageTag(it.effectiveLanguageCode()) } ?: Locale.getDefault()
+        binding.alarmBtnDismiss.text = defaultDismiss.uppercase(appLocale)
 
         binding.alarmBtnDismiss.setOnClickListener {
             sendAction(AlarmService.ACTION_DISMISS)
@@ -117,12 +120,10 @@ class AlarmActivity : ComponentActivity() {
             @Suppress("DEPRECATION")
             window.addFlags(
                 WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
-                    WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
             )
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        getSystemService(KeyguardManager::class.java)?.requestDismissKeyguard(this, null)
     }
 
     private fun applyDesignStyle(isAnime: Boolean) {
